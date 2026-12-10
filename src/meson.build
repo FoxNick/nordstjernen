@@ -8,7 +8,8 @@ engine_bytecode = not meson.is_cross_build()
 engine_bundles = {}
 foreach name, src : {'polyfills': '../data/js/polyfills.js',
                      'streaming': '../data/js/streaming.js',
-                     'typedom': '../data/js/typed-om.js'}
+                     'typedom': '../data/js/typed-om.js',
+                     'wasm_api': '../data/js/wasm.js'}
   embed_input = src
   embed_args = ['ns_js_' + name + '_src']
   if engine_bytecode
@@ -30,6 +31,7 @@ endforeach
 polyfills_h = engine_bundles['polyfills']
 streaming_h = engine_bundles['streaming']
 typedom_h = engine_bundles['typedom']
+wasm_api_h = engine_bundles['wasm_api']
 
 sb_key_h = custom_target(
   'ns_sb_key.h',
@@ -246,7 +248,7 @@ nordstjernen_deps = [
   libplmpeg,
   libuchardet,
   ns_parsers_rs_dep,
-  libwamr,
+  libwasm3,
   sqlite3,
   zlib,
   libpsl,
@@ -348,7 +350,7 @@ endif
 nordstjernen_embed_sources = nordstjernen_engine_sources + files(
   'embed_shim.c',
   'libnordstjernen.c',
-) + [polyfills_h, streaming_h, typedom_h, remote_page_h, webdriver_page_h]
+) + [polyfills_h, streaming_h, typedom_h, wasm_api_h, remote_page_h, webdriver_page_h]
 
 if is_android
   nordstjernen_embed_sources += files(

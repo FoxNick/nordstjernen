@@ -615,31 +615,17 @@ subdir('src/quickjs-bellard')
 message('JS engine: quickjs (in-tree fork of Bellard\'s QuickJS ' +
         bqjs_version + ', full DOM bindings)')
 
-wasm_unsupported_cpu = host_machine.cpu_family() == 'x86'
-if get_option('wasm').enabled() and wasm_unsupported_cpu
-  error('wasm (WAMR) is not supported on 32-bit x86; build with -Dwasm=disabled')
+wasm3_unsupported_cpu = host_machine.cpu_family() == 'x86'
+if get_option('wasm').enabled() and wasm3_unsupported_cpu
+  error('wasm (wasm3) is not supported on 32-bit x86; build with -Dwasm=disabled')
 endif
-wasm_feature = get_option('wasm').disable_auto_if(wasm_unsupported_cpu)
+wasm3_feature = get_option('wasm').disable_auto_if(wasm3_unsupported_cpu)
 have_wasm = false
-have_wasm_simd = false
-simde_dep = declare_dependency()
-if wasm_feature.allowed()
-  wasm_simd_feature = get_option('wasm_simd')
-  if wasm_simd_feature.allowed()
-    simde_dep = dependency('simde', required: false)
-    if not simde_dep.found() and cc.has_header('simde/wasm/simd128.h')
-      simde_dep = declare_dependency()
-    endif
-    if not simde_dep.found()
-      simde_dep = dependency('simde', required: wasm_simd_feature,
-                             fallback: ['simde', 'simde_dep'])
-    endif
-    have_wasm_simd = simde_dep.found()
-  endif
-  libwamr = subproject('wamr', default_options: {'simd': have_wasm_simd}).get_variable('libwamr')
+if wasm3_feature.allowed()
+  libwasm3 = subproject('wasm3').get_variable('libwasm3')
   have_wasm = true
 else
-  libwamr = declare_dependency()
+  libwasm3 = declare_dependency()
 endif
 
 install_subdir(
@@ -676,8 +662,7 @@ install_data(
 )
 
 summary({
-  'WebAssembly (WAMR)': have_wasm,
-  'WebAssembly SIMD (SIMDe)': have_wasm_simd,
+  'WebAssembly (wasm3)': have_wasm,
   'WebGL (glslang shader validator)': have_glslang,
   'WebGPU (wgpu-native)': have_webgpu,
   'WebM video (FFmpeg libav*)': have_libav,
