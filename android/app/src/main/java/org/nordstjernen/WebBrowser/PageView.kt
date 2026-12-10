@@ -874,6 +874,8 @@ class PageView @JvmOverloads constructor(
                 pageWidthCss = outcome.pageWidth
                 pageHeightCss = outcome.pageHeight
             }
+            Log.i(TAG, "tile frame ok=${outcome.ok} anim=${outcome.animating} " +
+                "wake=${outcome.wakeMs} fill=${outcome.needsFill} page=${outcome.pageWidth}x${outcome.pageHeight}")
             val nav = NativeBrowser.nativeTakeNavigation(h)
             if (!nav.isNullOrEmpty()) {
                 onNavigate?.invoke(nav)

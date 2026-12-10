@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
+import android.util.Log
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -27,6 +28,7 @@ class TileRenderer {
 
     companion object {
         const val TILE_H = 256
+        private const val TAG = "nordstjernen"
         private const val MAX_CACHE_BYTES = 48L * 1024 * 1024
         private const val MAX_VP_LAYERS = 4096
         private const val LAYER_KIND_STICKY = 2
@@ -207,6 +209,7 @@ class TileRenderer {
         val bmp = locked { fallback?.takeIf { it.width == fbW && it.height == viewH } }
             ?: Bitmap.createBitmap(fbW, viewH, Bitmap.Config.ARGB_8888)
         if (!NativeBrowser.nativeTileCopy(handle, 0, stride, fbW, viewH, bmp)) return false
+        Log.i(TAG, "linear fallback published ${fbW}x$viewH stride=$stride")
         locked {
             fallback = bmp
             publishLocked()
@@ -247,6 +250,7 @@ class TileRenderer {
         sx = update.sx
         nVp = update.nVp
         canvasColor = update.canvasColor
+        fallback = null
 
         update.keeps.forEach { k -> tiles[k]?.let { it.gen = gen } }
         update.tileLines.forEach { line ->
@@ -367,6 +371,9 @@ class TileRenderer {
             videos = videos.values.toList(),
             fallback = fallback,
         )
+        Log.i(TAG, "publish gen=$gen fresh-tiles=${tilesSnapshot.size} nVp=$nVp " +
+            "vpTex=${vp.count { it.bmp != null }} videos=${videos.size} " +
+            "fallback=${fallback != null} bytes=${cacheBytes / 1024}KB")
     }
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -533,6 +540,8 @@ class TileRenderer {
                 nVpV in 0..MAX_VP_LAYERS
         }
         if (!valid) return null
+        Log.i(TAG, "desc gen=$genV fresh=$fresh width=$widthV scale=$scaleV " +
+            "sx=$sxV nVp=$nVpV lines=${lines.size - 1}")
 
         for (i in 1 until lines.size) {
             val line = lines[i].trim()
