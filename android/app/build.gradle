@@ -29,13 +29,17 @@ android {
 
     defaultConfig {
         applicationId 'org.nordstjernen.WebBrowser'
-        minSdk 34
+        // 24 (Android 7) verified against the dependency stack: the glib,
+        // libffi and libcurl shards are cross-built against API 24 so no
+        // .so binds bionic symbols the device lacks; the bionic iconv the
+        // engine's glib needs is covered by a vendored libiconv.
+        minSdk 24
         targetSdk 36
         versionCode 38
         versionName '1.0.55'
 
         ndk {
-            abiFilters 'arm64-v8a', 'x86_64'
+            abiFilters 'arm64-v8a'
         }
 
         // Google Play requires 16 KB page-size support for everything

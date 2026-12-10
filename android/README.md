@@ -46,7 +46,7 @@ refetching it, so scripts, form state and the reading position survive.
 ## Architecture
 
 ```
- Kotlin UI (MainActivity, PageView)
+ Kotlin UI (MainActivity, PageView, NsWebView)
         │  JNI
  ns_jni.c  ──►  libnordstjernen.so  (engine: net, dom, css, layout, js, paint)
                        │
@@ -73,6 +73,39 @@ small `__ANDROID__` guards (the CA bundle is taken from `CURL_CA_BUNDLE`, which
 the host app points at a bundled `cacert.pem`, and the user agent follows the
 mobile/desktop page preference).
 
+### Tile rendering
+
+`PageView` paints through the engine's tile protocol
+(`src/renderer_tiles.c`, the same one the GTK compositor drives) when the
+bridge supports it, and falls back to a full-frame render otherwise:
+
+* `TileRenderer.kt` keeps a cache of per-tile `ARGB_8888` bitmaps keyed by
+  tile row, sends `have`/`hold`/`vheld` lists with each request, parses the
+  engine's `gen`/`tile`/`keep`/`vp`/`video` descriptor, and composites the
+  visible tiles in layer order (doc tiles, viewport-fixed and sticky layers,
+  inline video frames) — so scrolling only rasterizes newly exposed rows and
+  cached rows composite on the GPU. Engine-side content hashes dedupe
+  unchanged tiles; a `missing` visible tile triggers a fill request, mirroring
+  the GTK client (`src/gtk/pagelayers.c`).
+* `ns_jni.c` exposes `nativeRenderTiles` (request + descriptor, with frame
+  metadata), `nativeTileCopy` (BGRA→RGBA copy of one tile, viewport layer or
+  video frame from the shared framebuffer into a Bitmap; NEON vectorized on
+  arm64) and `nativeTilesSupported`. The engine gained a
+  `ns_rproc_http_map()` accessor for the shared framebuffer.
+* `unchanged` frames skip the copy entirely; when the engine falls back to a
+  linear frame, the tile client blits it whole. `preferTileRendering` on
+  `PageView` turns the path off.
+
+### WebView-compatible embedding
+
+`NsWebView` is a drop-in `WebView`-shaped facade over the same engine:
+`loadUrl`/`loadDataWithBaseURL`/`reload`, back/forward with
+`saveState`/`restoreState`, `evaluateJavascript`, find-in-page, content
+scrolling, downloads, and `NsWebViewClient`/`NsWebChromeClient` callbacks
+that mirror the android.webkit ones. It wraps a `PageView`, inherits the tile
+renderer, and needs no activity-specific code to embed. Not covered: POST
+bodies, file chooser, geolocation, popups, per-origin storage.
+
 ## Layout
 
 ```
@@ -84,7 +117,9 @@ android/
     src/main/cpp/ns_jni.c               real bridge → engine
     src/main/cpp/ns_jni_stub.c          fallback when the engine isn't bundled
     src/main/java/.../NativeBrowser.kt  JNI facade
+    src/main/java/.../TileRenderer.kt   tile-cache compositor (engine tile protocol)
     src/main/java/.../PageView.kt       scrolling render surface
+    src/main/java/.../NsWebView.kt      WebView-shaped embedding facade
     src/main/java/.../MainActivity.kt   URL bar, navigation, platform intents
     src/main/res/raw/cacert.pem         CA bundle for libcurl
   scripts/fetch-prebuilt-deps.ps1       fetch release-built Android dependency sysroots
@@ -109,9 +144,20 @@ with "SDK location not found".
 Requires JDK 17 or newer, the Android SDK (compileSdk 37, build-tools
 37.0.0), NDK `30.0.16248370` (`ndkVersion` in `app/build.gradle`; Gradle
 downloads it), and CMake 4.1.2 from the SDK.
-`minSdk` is 34 (Android 14), `targetSdk` 36. Native code is built 16 KB page-size aligned
-(Play requirement): the JNI bridge via `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES`,
-the engine via `-Wl,-z,max-page-size=16384` in the `build-deps.sh` cross-file.
+`minSdk` is 24 (Android 7), `targetSdk` 36. The published dependency
+sysroot is built for API 34, so lowering minSdk requires rebuilding the
+shards whose code binds higher-API bionic symbols — libffi, glib and libcurl
+(`ANDROID_API=24 android/scripts/build-android-deps.sh arm64-v8a --only
+libffi,glib,curl` in `nordstjernen-dependencies-build`), plus a vendored
+GNU libiconv for glib's character conversion (bionic ships iconv only from
+API 28), and building the engine with `android/scripts/build-deps.sh
+arm64-v8a 24`. A symbol audit against the NDK's per-API bionic snapshots
+(`llvm-readelf --dyn-syms`) verifies that no shipped `.so` binds a
+GLOBAL symbol the device libc lacks; the remaining UND symbols are all
+WEAK and resolve to null on older devices. Native code is built 16 KB
+page-size aligned (Play requirement): the JNI bridge via
+`ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES`, the engine via `-Wl,-z,max-page-size=16384`
+in the `build-deps.sh` cross-file.
 
 ### Two build modes
 
@@ -145,12 +191,12 @@ powershell -ExecutionPolicy Bypass -File android\scripts\fetch-prebuilt-deps.ps1
 ```sh
 ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.16248370 \
 NORDSTJERNEN_ANDROID_SYSROOT=~/.cache/nordstjernen-android-sysroot \
-android/scripts/build-deps.sh x86_64 34
+android/scripts/build-deps.sh x86_64 24
 ```
 
-The last argument is the NDK platform API level; it must be `<=` `minSdk` (34)
+The last argument is the NDK platform API level; it must be `<=` `minSdk` (24)
 so the engine `.so` — and the prebuilt dependency `.so`s staged beside it — load
-on Android 14. Build the dependency sysroot at the same level.
+on Android 7. Build the dependency sysroot at the same level.
 
 The script generates a meson cross-file for the NDK toolchain, cross-compiles
 the `nordstjernen` shared library, and stages it plus its `.so` dependencies
@@ -174,6 +220,12 @@ Kotlin loads `libnordstjernen_jni.so` and the linker resolves the rest from
   link-test against the built library), the JNI bridge, the full Kotlin app
   (history, reload, link following, fling, intent handling, mobile-width
   rendering, title), and the CMake auto-detect/stub wiring.
+* **Tile rendering (new):** `TileRenderer.kt` + `nativeRenderTiles` /
+  `nativeTileCopy` wire the Android host to the engine's tile compositor
+  protocol, with NEON BGRA→RGBA copies, cache trimming, sticky/video layer
+  compositing, and a full-frame fallback path. The JNI sources pass
+  `clang -fsyntax-only` against the engine headers and the tile copy is
+  covered by a standalone harness.
 * **Wired, CI-built with the prebuilt sysroot:** the Android workflow fetches
   the sysroot pinned in `android/sysroot.lock` (attestation verified),
   cross-compiles the engine, and assembles an APK on every push via
