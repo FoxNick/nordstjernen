@@ -89,7 +89,15 @@ class PageView @JvmOverloads constructor(
 
     private val tileRenderer = TileRenderer()
     @Volatile private var useTiles = false
-    var preferTileRendering = true
+
+    /**
+     * The tile compositor is experimental: on the current engine it
+     * repaints the whole window every animation frame (about:start keeps
+     * the page permanently "animating") and the engine's doc-tile path
+     * shows ghosted text on arm64. Full-frame rendering is the shipping
+     * path; flip this or the diagnostics dialog toggle to experiment.
+     */
+    var preferTileRendering = false
     private var lastScrollDir = 0
 
     private var lastContentTapTime = 0L
