@@ -38,6 +38,8 @@
     <string name="render_diag_copied">Log copied</string>
     <string name="render_diag_tiles_on">Tile rendering: ON (tap to switch to full-frame)</string>
     <string name="render_diag_tiles_off">Tile rendering: OFF (tap to switch back on)</string>
+    <string name="render_diag_export">Export page PNG</string>
+    <string name="export_failed">Couldn\'t render the page to PNG</string>
     <string name="find_hint">Find in page</string>
     <string name="find_next">Next match</string>
     <string name="find_previous">Previous match</string>

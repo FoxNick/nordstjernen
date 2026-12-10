@@ -39,6 +39,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.URLUtil
 import android.widget.EditText
+import androidx.core.content.FileProvider
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -641,7 +642,28 @@ class MainActivity : AppCompatActivity() {
                 pageView.applyTilePreference()
                 showRenderDiagnostics()
             }
-            .setNeutralButton(android.R.string.cancel) { _, _ -> }
+            .setNeutralButton(getString(R.string.render_diag_export)) { _, _ ->
+                val out = File(getExternalFilesDir(null), "frame-export.png")
+                pageView.exportPage(out.absolutePath) { ok ->
+                    runOnUiThread {
+                        if (!ok) {
+                            Toast.makeText(this, R.string.export_failed, Toast.LENGTH_SHORT).show()
+                        } else {
+                            RenderLog.i(TAG, "page png exported: ${out.absolutePath} (${out.length()} bytes)")
+                            val uri = FileProvider.getUriForFile(
+                                this, "$packageName.files", out)
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(send,
+                                getString(R.string.render_diag_export)))
+                        }
+                        showRenderDiagnostics()
+                    }
+                }
+            }
             .create()
             .show()
     }
