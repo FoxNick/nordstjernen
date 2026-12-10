@@ -25,6 +25,7 @@ JSClassID ns_new_class_id(JSClassID *pclass_id)
 #include "polyfills.h"
 #include "streaming.h"
 #include "typedom.h"
+#include "wasm_api.h"
 #include "remote_page.h"
 #include "webdriver_page.h"
 #include "version.h"
@@ -575,6 +576,7 @@ typedef struct {
 static ns_engine_bundle ns_polyfills_bundle = NS_ENGINE_BUNDLE(polyfills);
 static ns_engine_bundle ns_streaming_bundle = NS_ENGINE_BUNDLE(streaming);
 static ns_engine_bundle ns_typedom_bundle = NS_ENGINE_BUNDLE(typedom);
+static ns_engine_bundle ns_wasm_api_bundle = NS_ENGINE_BUNDLE(wasm_api);
 
 static void ns_js_eval_engine_bundle(ns_js *js, ns_engine_bundle *bundle,
                                      const char *origin);
@@ -33005,6 +33007,7 @@ ns_worker_js_new(ns_worker_host *host)
     ns_url_install_interface(ctx);
 
     ns_wasm_install(ctx, global);
+    ns_js_eval_engine_bundle(js, &ns_wasm_api_bundle, "<wasm-api>");
     JS_SetPropertyStr(ctx, global, "crossOriginIsolated", JS_FALSE);
     ns_hide_shared_array_buffer(ctx, global);
     if (host->cross_origin_isolated)
@@ -68488,6 +68491,7 @@ ns_js_setup_window_globals(ns_js *js, JSContext *ctx)
     JS_FreeValue(ctx, crypto_obj);
 
     ns_wasm_install(ctx, global);
+    ns_js_eval_engine_bundle(js, &ns_wasm_api_bundle, "<wasm-api>");
 
     if (ctx == js->main_realm_ctx) {
         JSValue local_obj = JS_NewObjectClass(ctx, ns_storage_class_id);
@@ -72380,6 +72384,7 @@ ns_js_setup_realm_scripts(ns_js *js, JSContext *ctx)
     ns_js_eval_engine_bundle(js, &ns_polyfills_bundle, "<polyfills>");
     ns_js_eval_engine_bundle(js, &ns_streaming_bundle, "<streaming>");
     ns_js_eval_engine_bundle(js, &ns_typedom_bundle, "<typed-om>");
+    ns_js_eval_engine_bundle(js, &ns_wasm_api_bundle, "<wasm-api>");
     ns_drain_microtasks(js);
     {
         JSValue g = JS_GetGlobalObject(ctx);
