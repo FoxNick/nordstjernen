@@ -144,17 +144,22 @@ with "SDK location not found".
 Requires JDK 17 or newer, the Android SDK (compileSdk 37, build-tools
 37.0.0), NDK `30.0.16248370` (`ndkVersion` in `app/build.gradle`; Gradle
 downloads it), and CMake 4.1.2 from the SDK.
-`minSdk` is 24 (Android 7), `targetSdk` 36. The published dependency
+`minSdk` is 26 (Android 8), `targetSdk` 36. The published dependency
 sysroot is built for API 34, so lowering minSdk requires rebuilding the
 shards whose code binds higher-API bionic symbols — libffi, glib and libcurl
 (`ANDROID_API=24 android/scripts/build-android-deps.sh arm64-v8a --only
 libffi,glib,curl` in `nordstjernen-dependencies-build`), plus a vendored
 GNU libiconv for glib's character conversion (bionic ships iconv only from
 API 28), and building the engine with `android/scripts/build-deps.sh
-arm64-v8a 24`. A symbol audit against the NDK's per-API bionic snapshots
+arm64-v8a 26`. A symbol audit against the NDK's per-API bionic snapshots
 (`llvm-readelf --dyn-syms`) verifies that no shipped `.so` binds a
 GLOBAL symbol the device libc lacks; the remaining UND symbols are all
-WEAK and resolve to null on older devices. Native code is built 16 KB
+WEAK and resolve to null on older devices. 26 is the floor because the
+engine links `libmediandk.so` for hardware media decoding, a system
+library added in API 26. `build-deps.sh` rewrites any absolute
+DT_NEEDED paths baked in by a locally-built sysroot (such as sqlite3)
+into bare sonames and stages those libraries, so the APK's native
+closure is complete wherever it was built. Native code is built 16 KB
 page-size aligned (Play requirement): the JNI bridge via
 `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES`, the engine via `-Wl,-z,max-page-size=16384`
 in the `build-deps.sh` cross-file.
@@ -191,12 +196,12 @@ powershell -ExecutionPolicy Bypass -File android\scripts\fetch-prebuilt-deps.ps1
 ```sh
 ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.16248370 \
 NORDSTJERNEN_ANDROID_SYSROOT=~/.cache/nordstjernen-android-sysroot \
-android/scripts/build-deps.sh x86_64 24
+android/scripts/build-deps.sh x86_64 26
 ```
 
-The last argument is the NDK platform API level; it must be `<=` `minSdk` (24)
+The last argument is the NDK platform API level; it must be `<=` `minSdk` (26)
 so the engine `.so` — and the prebuilt dependency `.so`s staged beside it — load
-on Android 7. Build the dependency sysroot at the same level.
+on Android 8. Build the dependency sysroot at the same level.
 
 The script generates a meson cross-file for the NDK toolchain, cross-compiles
 the `nordstjernen` shared library, and stages it plus its `.so` dependencies

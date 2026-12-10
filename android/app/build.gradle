@@ -29,11 +29,14 @@ android {
 
     defaultConfig {
         applicationId 'org.nordstjernen.WebBrowser'
-        // 24 (Android 7) verified against the dependency stack: the glib,
-        // libffi and libcurl shards are cross-built against API 24 so no
-        // .so binds bionic symbols the device lacks; the bionic iconv the
-        // engine's glib needs is covered by a vendored libiconv.
-        minSdk 24
+        // 26 (Android 8) verified against the dependency stack: the glib,
+        // libffi and libcurl shards are cross-built against API 24 (fully
+        // compatible upward) so no .so binds bionic symbols the device
+        // lacks, and the vendored libiconv covers glib's character
+        // conversion. 26 is the floor because the engine links
+        // libmediandk.so for hardware media decoding, a system library
+        // added in API 26.
+        minSdk 26
         targetSdk 36
         versionCode 38
         versionName '1.0.55'

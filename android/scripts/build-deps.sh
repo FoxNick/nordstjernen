@@ -202,13 +202,16 @@ path = sys.argv[1]
 data = bytearray(open(path, "rb").read())
 for match in list(re.finditer(rb"[^\0]+", data)):
     raw = bytes(match.group(0))
-    if b"nordstjernen-android-sysroot" not in raw and b"$ORIGIN" not in raw:
-        continue
-    if b".so" in raw:
-        cut = max(raw.rfind(b"/"), raw.rfind(b"\\"))
-        new = raw[cut + 1:] if cut >= 0 else raw
+    if raw.startswith(b"/") and raw.endswith(b".so"):
+        new = raw[raw.rfind(b"/") + 1:]
+    elif b"$ORIGIN" in raw or b"nordstjernen-android-sysroot" in raw:
+        if b".so" in raw:
+            cut = max(raw.rfind(b"/"), raw.rfind(b"\\"))
+            new = raw[cut + 1:] if cut >= 0 else raw
+        else:
+            new = b"$ORIGIN"
     else:
-        new = b"$ORIGIN"
+        continue
     if len(new) > len(raw):
         raise SystemExit(f"replacement longer than original in {path}: {raw!r}")
     data[match.start():match.end()] = new + (b"\0" * (len(raw) - len(new)))
@@ -217,7 +220,8 @@ PY
 
 needed_libs() {
     "${READELF}" -dW "$1" 2>/dev/null |
-        sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' || true
+        sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' |
+        sed 's|.*/||' || true
 }
 
 STAGED="libnordstjernen.so"
