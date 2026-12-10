@@ -1,3 +1,7 @@
+project('wasm3', 'c', license: 'MIT', meson_version: '>=0.60')
+
+cc = meson.get_compiler('c')
+
 # wasm3 — vendored wasm3 interpreter, exposed as the `libwasm3` declared dependency.
 #
 # wasm3 is a fast WebAssembly interpreter. This meson.build builds the core
@@ -49,6 +53,10 @@ wasm3_sys_deps = [
   cc.find_library('m', required: false),
   dependency('threads', required: false),
 ]
+
+if host_machine.system() == 'android'
+  wasm3_sys_deps += dependency('openssl', required: false)
+endif
 
 wasm3_lib = static_library(
   'wasm3',
