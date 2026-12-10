@@ -13,7 +13,9 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(nordstjernen_jni C)
 
+set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -O3")
 
 get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
 set(ENGINE_HEADER_DIR "${REPO_ROOT}/src")
