@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
 
 #include "ipc_http.h"
 #include "libnordstjernen.h"
@@ -157,6 +160,7 @@ android_inproc_attach(int ctrl_r, int ctrl_w, unsigned char *fb,
 static void
 frame_clear(ns_rproc_http_frame *frame)
 {
+    free(frame->tiles);
     free(frame->nav);
     free(frame->webgl);
     free(frame->camera);
@@ -499,6 +503,54 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeNavigate(JNIEnv *env,
     return JNI_TRUE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeOpenHtml(JNIEnv *env,
+                                                            jclass clazz,
+                                                            jlong handle,
+                                                            jstring url,
+                                                            jstring html,
+                                                            jint viewport_width,
+                                                            jint viewport_height,
+                                                            jint settle_ms,
+                                                            jboolean history)
+{
+    (void)clazz;
+    AndroidPage *page = page_from_handle(handle);
+    if (!g_engine_inited || !page || !page->renderer)
+        return JNI_FALSE;
+
+    char *u = jstr_dup(env, url);
+    char *body = jstr_dup(env, html);
+    if (!u || !body) {
+        free(u);
+        free(body);
+        return JNI_FALSE;
+    }
+
+    int vw = viewport_width > 0 ? viewport_width : 360;
+    int vh = viewport_height > 0 ? viewport_height : (vw * 3) / 4;
+    LOGI("nativeOpenHtml start url=%s viewport=%dx%d settle=%d",
+         u, vw, vh, (int)settle_ms);
+
+    ns_rproc_http_page opened;
+    int open_rc = ns_rproc_http_open_html(page->renderer, u, body, vw, vh,
+                                          settle_ms, history == JNI_TRUE, 1,
+                                          &opened);
+    if (open_rc != 0 || !opened.ok) {
+        LOGE("nativeOpenHtml failed rc=%d ok=%d url=%s", open_rc, opened.ok, u);
+        ns_rproc_http_page_clear(&opened);
+        free(u);
+        free(body);
+        return JNI_FALSE;
+    }
+
+    page_take_opened(page, &opened);
+    ns_rproc_http_page_clear(&opened);
+    free(u);
+    free(body);
+    return JNI_TRUE;
+}
+
 JNIEXPORT jintArray JNICALL
 Java_org_nordstjernen_WebBrowser_NativeBrowser_nativePageSize(JNIEnv *env,
                                                            jclass clazz,
@@ -722,6 +774,206 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeRender(JNIEnv *env,
     page->render_count++;
     frame_clear(&frame);
     return flags;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeTilesSupported(JNIEnv *env,
+                                                                  jclass clazz)
+{
+    (void)env; (void)clazz;
+    return JNI_TRUE;
+}
+
+static void *
+tile_fb_region(const AndroidPage *page, jlong offset, jint src_stride,
+               jint width, jint height)
+{
+    if (!page || !page->renderer || offset < 0 ||
+        src_stride <= 0 || width <= 0 || height <= 0)
+        return NULL;
+    size_t map_size = ns_rproc_http_map_size(page->renderer);
+    const unsigned char *map = ns_rproc_http_map(page->renderer);
+    if (!map || map_size == 0)
+        return NULL;
+    size_t rows = (size_t)height;
+    size_t need = (size_t)(rows - 1) * (size_t)src_stride +
+                  (size_t)width * 4u;
+    if ((size_t)offset > map_size || need > map_size - (size_t)offset)
+        return NULL;
+    unsigned char *at = (unsigned char *)map + (size_t)offset;
+    if (ns_rproc_shm_commit(at, need) != 0)
+        return NULL;
+    return at;
+}
+
+static void
+tile_copy_bgra(unsigned char *dst, size_t dst_stride, const unsigned char *src,
+               size_t src_stride, int width, int height)
+{
+    for (int y = 0; y < height; y++) {
+        const unsigned char *s = src + (size_t)y * src_stride;
+        unsigned char *d = dst + (size_t)y * dst_stride;
+        int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+        for (; x + 16 <= width; x += 16) {
+            uint8x16x4_t px = vld1q_u8_x4(s + (size_t)x * 4u);
+            uint8x16x4_t out;
+            out.val[0] = px.val[2];
+            out.val[1] = px.val[1];
+            out.val[2] = px.val[0];
+            out.val[3] = px.val[3];
+            vst1q_u8_x4(d + (size_t)x * 4u, out);
+        }
+#endif
+        for (; x < width; x++) {
+            d[x * 4 + 0] = s[x * 4 + 2];
+            d[x * 4 + 1] = s[x * 4 + 1];
+            d[x * 4 + 2] = s[x * 4 + 0];
+            d[x * 4 + 3] = s[x * 4 + 3];
+        }
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeTileCopy(JNIEnv *env,
+                                                            jclass clazz,
+                                                            jlong handle,
+                                                            jlong offset,
+                                                            jint src_stride,
+                                                            jint width,
+                                                            jint height,
+                                                            jobject bitmap)
+{
+    (void)clazz;
+    AndroidPage *page = page_from_handle(handle);
+    const unsigned char *src = tile_fb_region(page, offset, src_stride,
+                                              width, height);
+    if (!src || !bitmap)
+        return JNI_FALSE;
+
+    AndroidBitmapInfo info;
+    memset(&info, 0, sizeof info);
+    if (AndroidBitmap_getInfo(env, bitmap, &info) !=
+            ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+        (int)info.width != width || (int)info.height != height) {
+        LOGE("nativeTileCopy bad bitmap off=%lld %dx%d stride=%d bmp=%ux%u",
+             (long long)offset, width, height, src_stride, info.width,
+             info.height);
+        return JNI_FALSE;
+    }
+
+    void *pixels = NULL;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) !=
+        ANDROID_BITMAP_RESULT_SUCCESS)
+        return JNI_FALSE;
+    tile_copy_bgra(pixels, info.stride, src, (size_t)src_stride, width,
+                   height);
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeRenderTiles(JNIEnv *env,
+                                                               jclass clazz,
+                                                               jlong handle,
+                                                               jint view_w,
+                                                               jint view_h,
+                                                               jint scroll_x,
+                                                               jint scroll_y,
+                                                               jdouble scale,
+                                                               jboolean caret_active,
+                                                               jint tile_h,
+                                                               jint want_y0,
+                                                               jint want_y1,
+                                                               jint gen,
+                                                               jint vp_held,
+                                                               jboolean fill,
+                                                               jstring have,
+                                                               jstring hold,
+                                                               jstring vheld)
+{
+    (void)clazz;
+    AndroidPage *page = page_from_handle(handle);
+    if (!page || !page->renderer) {
+        LOGE("nativeRenderTiles invalid handle=%lld", (long long)handle);
+        return NULL;
+    }
+
+    char *have_s = jstr_dup(env, have);
+    char *hold_s = jstr_dup(env, hold);
+    char *vheld_s = jstr_dup(env, vheld);
+    ns_rproc_http_wheel wheel;
+    memset(&wheel, 0, sizeof wheel);
+    ns_rproc_http_tiles_req tiles;
+    memset(&tiles, 0, sizeof tiles);
+    tiles.tile_h = tile_h;
+    tiles.want_y0 = want_y0;
+    tiles.want_y1 = want_y1;
+    tiles.gen = gen;
+    tiles.vp_held = vp_held;
+    tiles.fill = fill == JNI_TRUE ? 1 : 0;
+    tiles.have = have_s;
+    tiles.hold = hold_s;
+    tiles.vheld = vheld_s;
+
+    ns_rproc_http_frame frame;
+    memset(&frame, 0, sizeof frame);
+    int rc = ns_rproc_http_render_tiles(page->renderer, view_w, view_h,
+                                        scroll_x, scroll_y, scale,
+                                        caret_active == JNI_TRUE ? 1 : 0,
+                                        &wheel, &tiles, &frame);
+    free(have_s);
+    free(hold_s);
+    free(vheld_s);
+    if (rc != 0 || !frame.ok) {
+        page->render_fail_count++;
+        LOGE("nativeRenderTiles failed rc=%d ok=%d handle=%lld view=%dx%d "
+             "scroll=%d,%d scale=%.3f", rc, frame.ok, (long long)handle,
+             view_w, view_h, scroll_x, scroll_y, scale);
+        frame_clear(&frame);
+        return NULL;
+    }
+
+    page_store_frame_events(page, &frame);
+    page->render_count++;
+    jint flags = (jint)(1 | (frame.animating ? 2 : 0) | (frame.unchanged ? 4 : 0));
+    jint stride = frame.stride > 0 ? frame.stride : view_w * 4;
+    jlong meta[7] = {
+        (jlong)flags,
+        (jlong)frame.page_w,
+        (jlong)frame.page_h,
+        (jlong)frame.scroll_x,
+        (jlong)frame.scroll_y,
+        (jlong)frame.wake_ms,
+        (jlong)stride
+    };
+
+    jclass string_class = (*env)->FindClass(env, "java/lang/Object");
+    if (!string_class) {
+        frame_clear(&frame);
+        return NULL;
+    }
+    jobjectArray arr = (*env)->NewObjectArray(env, 2, string_class, NULL);
+    if (!arr) {
+        frame_clear(&frame);
+        return NULL;
+    }
+    jlongArray meta_arr = (*env)->NewLongArray(env, 7);
+    if (!meta_arr) {
+        frame_clear(&frame);
+        return NULL;
+    }
+    (*env)->SetLongArrayRegion(env, meta_arr, 0, 7, meta);
+    jstring desc = frame.tiles && *frame.tiles
+        ? (*env)->NewStringUTF(env, frame.tiles) : NULL;
+    frame_clear(&frame);
+    (*env)->SetObjectArrayElement(env, arr, 0, desc);
+    if (desc)
+        (*env)->DeleteLocalRef(env, desc);
+    (*env)->SetObjectArrayElement(env, arr, 1, meta_arr);
+    (*env)->DeleteLocalRef(env, meta_arr);
+    return arr;
 }
 
 JNIEXPORT jboolean JNICALL

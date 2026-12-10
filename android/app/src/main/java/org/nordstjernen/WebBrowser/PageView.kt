@@ -87,6 +87,11 @@ class PageView @JvmOverloads constructor(
     private var pageInputCaret = 0
     private var pageInputAnchor = 0
 
+    private val tileRenderer = TileRenderer()
+    @Volatile private var useTiles = false
+    var preferTileRendering = true
+    private var lastScrollDir = 0
+
     private var lastContentTapTime = 0L
     private var lastContentTapX = 0f
     private var lastContentTapY = 0f
@@ -257,6 +262,10 @@ class PageView @JvmOverloads constructor(
     val hasDocument: Boolean
         get() = handle != 0L
 
+    /** The native page handle, or 0 when no document is open. */
+    val documentHandle: Long
+        get() = handle
+
     /** Select the whole document. */
     fun selectAll() {
         val h = handle
@@ -343,7 +352,12 @@ class PageView @JvmOverloads constructor(
         selectionActive = false
         clearPageInputState()
         scroller.forceFinished(true)
-        Log.i(TAG, "PageView setDocument handle=$newHandle page=${pageWidthCssArg}x$pageHeightCssArg view=${width}x${height} scale=$renderScale")
+        useTiles = preferTileRendering && NativeBrowser.tilesAvailable
+        if (useTiles) {
+            tileRenderer.reset()
+            viewport = null
+        }
+        Log.i(TAG, "PageView setDocument handle=$newHandle page=${pageWidthCssArg}x$pageHeightCssArg view=${width}x${height} scale=$renderScale tiles=$useTiles")
         scheduleRender()
     }
 
@@ -358,6 +372,7 @@ class PageView @JvmOverloads constructor(
         selectionActive = false
         clearPageInputState()
         scroller.forceFinished(true)
+        if (useTiles) tileRenderer.reset()
         Log.i(TAG, "PageView updateDocument handle=$handle page=${pageWidthCssArg}x$pageHeightCssArg view=${width}x${height} scale=$renderScale")
         scheduleRender()
     }
@@ -468,6 +483,8 @@ class PageView @JvmOverloads constructor(
         selecting = false
         selectionActive = false
         clearPageInputState()
+        tileRenderer.reset()
+        useTiles = false
         if (h != 0L) renderExecutor.execute { NativeBrowser.nativeClose(h) }
     }
 
@@ -479,7 +496,7 @@ class PageView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        viewport = if (w > 0 && h > 0) {
+        viewport = if (w > 0 && h > 0 && !useTiles) {
             Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.WHITE) }
         } else null
         Log.i(TAG, "PageView viewport=${w}x$h old=${oldw}x$oldh")
@@ -743,12 +760,23 @@ class PageView @JvmOverloads constructor(
         val cx = x.coerceIn(0, maxScrollX())
         val cy = y.coerceIn(0, maxScrollY())
         if (cx != scrollXpx || cy != scrollYpx) {
+            if (cy > scrollYpx) lastScrollDir = 1
+            else if (cy < scrollYpx) lastScrollDir = -1
             scrollXpx = cx
             scrollYpx = cy
             scheduleRender()
             invalidate()
         }
     }
+
+    /** Scroll the rendered page content, in device pixels. */
+    fun scrollContentTo(x: Int, y: Int) {
+        setScroll(x, y)
+    }
+
+    fun contentScrollX(): Int = computeHorizontalScrollOffset()
+
+    fun contentScrollY(): Int = computeVerticalScrollOffset()
 
     private fun finishDragScroll() {
         if (!dragEnded || dragScrollPending != 0) return
@@ -791,9 +819,10 @@ class PageView @JvmOverloads constructor(
     }
 
     private fun scheduleRender() {
-        val bmp = viewport ?: return
         val h = handle
         if (h == 0L) return
+        val bmp = if (useTiles) null else viewport
+        if (!useTiles && bmp == null) return
         if (renderPending) {
             val age = SystemClock.uptimeMillis() - lastRenderStartedAt
             if (lastRenderStartedAt > 0L && age > 1500L) {
@@ -812,46 +841,109 @@ class PageView @JvmOverloads constructor(
         val sxc = (scrollXpx / eff).roundToInt()
         val syc = (scrollYpx / eff).roundToInt()
         renderExecutor.execute {
-            val renderState = NativeBrowser.nativeRender(h, sxc, syc, eff, bmp)
-            val ok = (renderState and RENDER_OK) != 0
-            val animating = (renderState and RENDER_ANIMATING) != 0
-            val nav = if (ok) NativeBrowser.nativeTakeNavigation(h) else null
-            val download = if (ok) NativeBrowser.nativeTakeDownload(h) else null
-            val webgl = if (ok) NativeBrowser.nativeTakeWebgl(h) else null
-            val camera = if (ok) NativeBrowser.nativeTakeCamera(h) else null
-            val wantScrollY = if (ok) NativeBrowser.nativeTakeScrollY(h) else -1
-            val size = if (ok) NativeBrowser.nativePageSize(h) else null
-            post {
-                renderPending = false
-                lastRenderStartedAt = 0L
-                if (handle != h) {
-                    if (renderDirty) scheduleRender()
-                    return@post
-                }
-                if (!nav.isNullOrEmpty()) {
-                    onNavigate?.invoke(nav)
-                    return@post
-                } else if (ok) {
-                    if (size != null && size.size >= 2 &&
-                        (size[0] != pageWidthCss || size[1] != pageHeightCss)) {
-                        pageWidthCss = size[0]
-                        pageHeightCss = size[1]
-                    }
-                    if (!download.isNullOrEmpty()) onDownload?.invoke(download)
-                    if (!webgl.isNullOrEmpty()) onWebglPrompt?.invoke(webgl)
-                    if (!camera.isNullOrEmpty()) onCameraPrompt?.invoke(camera)
-                    // Anchors, scrollTo() and focus scrolling: the page asked
-                    // to be somewhere other than where the view has it.
-                    if (wantScrollY >= 0) {
-                        setScroll(scrollXpx, (wantScrollY * effScale()).roundToInt())
-                    }
-                    invalidate()
-                } else {
-                    Log.e(TAG, "PageView render failed handle=$h view=${bmp.width}x${bmp.height} scroll=${sxc},${syc} scale=$eff")
-                }
+            if (useTiles) renderTilesAsync(h, sxc, syc, eff)
+            else renderFullFrameAsync(h, bmp!!, sxc, syc, eff)
+        }
+    }
+
+    private fun renderTilesAsync(h: Long, sxc: Int, syc: Int, eff: Double) {
+        val outcome = runCatching {
+            tileRenderer.render(h, width, height, sxc, syc, eff, pageHeightCss,
+                pageInputActive, lastScrollDir)
+        }.getOrNull()
+        post {
+            renderPending = false
+            lastRenderStartedAt = 0L
+            if (handle != h) {
                 if (renderDirty) scheduleRender()
-                else if (animating) postDelayed({ if (handle == h) scheduleRender() }, 32L)
+                return@post
             }
+            if (outcome == null) {
+                Log.i(TAG, "PageView tile render failed handle=$h; falling back to full frame")
+                useTiles = false
+                tileRenderer.reset()
+                if (viewport == null && width > 0 && height > 0) {
+                    viewport = Bitmap.createBitmap(width, height,
+                        Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.WHITE) }
+                }
+                scheduleRender()
+                return@post
+            }
+            if (outcome.pageWidth > 0 && outcome.pageHeight > 0 &&
+                (outcome.pageWidth != pageWidthCss || outcome.pageHeight != pageHeightCss)) {
+                pageWidthCss = outcome.pageWidth
+                pageHeightCss = outcome.pageHeight
+            }
+            val nav = NativeBrowser.nativeTakeNavigation(h)
+            if (!nav.isNullOrEmpty()) {
+                onNavigate?.invoke(nav)
+                return@post
+            }
+            val download = NativeBrowser.nativeTakeDownload(h)
+            if (!download.isNullOrEmpty()) onDownload?.invoke(download)
+            val webgl = NativeBrowser.nativeTakeWebgl(h)
+            if (!webgl.isNullOrEmpty()) onWebglPrompt?.invoke(webgl)
+            val camera = NativeBrowser.nativeTakeCamera(h)
+            if (!camera.isNullOrEmpty()) onCameraPrompt?.invoke(camera)
+            if (outcome.wantScrollX >= 0 || outcome.wantScrollY >= 0) {
+                val nx = if (outcome.wantScrollX >= 0)
+                    (outcome.wantScrollX * effScale()).roundToInt() else scrollXpx
+                val ny = if (outcome.wantScrollY >= 0)
+                    (outcome.wantScrollY * effScale()).roundToInt() else scrollYpx
+                setScroll(nx, ny)
+            }
+            if (outcome.needsFill) scheduleRender()
+            invalidate()
+            if (renderDirty) scheduleRender()
+            else if (outcome.animating) {
+                val delay = (if (outcome.wakeMs > 0) outcome.wakeMs.toLong()
+                    else 32L).coerceAtLeast(16L)
+                postDelayed({ if (handle == h) scheduleRender() }, delay)
+            }
+        }
+    }
+
+    private fun renderFullFrameAsync(h: Long, bmp: Bitmap, sxc: Int, syc: Int,
+                                     eff: Double) {
+        val renderState = NativeBrowser.nativeRender(h, sxc, syc, eff, bmp)
+        val ok = (renderState and RENDER_OK) != 0
+        val animating = (renderState and RENDER_ANIMATING) != 0
+        val nav = if (ok) NativeBrowser.nativeTakeNavigation(h) else null
+        val download = if (ok) NativeBrowser.nativeTakeDownload(h) else null
+        val webgl = if (ok) NativeBrowser.nativeTakeWebgl(h) else null
+        val camera = if (ok) NativeBrowser.nativeTakeCamera(h) else null
+        val wantScrollY = if (ok) NativeBrowser.nativeTakeScrollY(h) else -1
+        val size = if (ok) NativeBrowser.nativePageSize(h) else null
+        post {
+            renderPending = false
+            lastRenderStartedAt = 0L
+            if (handle != h) {
+                if (renderDirty) scheduleRender()
+                return@post
+            }
+            if (!nav.isNullOrEmpty()) {
+                onNavigate?.invoke(nav)
+                return@post
+            } else if (ok) {
+                if (size != null && size.size >= 2 &&
+                    (size[0] != pageWidthCss || size[1] != pageHeightCss)) {
+                    pageWidthCss = size[0]
+                    pageHeightCss = size[1]
+                }
+                if (!download.isNullOrEmpty()) onDownload?.invoke(download)
+                if (!webgl.isNullOrEmpty()) onWebglPrompt?.invoke(webgl)
+                if (!camera.isNullOrEmpty()) onCameraPrompt?.invoke(camera)
+                // Anchors, scrollTo() and focus scrolling: the page asked
+                // to be somewhere other than where the view has it.
+                if (wantScrollY >= 0) {
+                    setScroll(scrollXpx, (wantScrollY * effScale()).roundToInt())
+                }
+                invalidate()
+            } else {
+                Log.e(TAG, "PageView render failed handle=$h view=${bmp.width}x${bmp.height} scroll=${sxc},${syc} scale=$eff")
+            }
+            if (renderDirty) scheduleRender()
+            else if (animating) postDelayed({ if (handle == h) scheduleRender() }, 32L)
         }
     }
 
@@ -872,7 +964,12 @@ class PageView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         val bmp = viewport
         canvas.drawColor(Color.WHITE)
-        if (bmp != null && handle != 0L) {
+        if (handle == 0L) return
+        if (useTiles) {
+            val eff = effScale()
+            tileRenderer.draw(canvas, scrollXpx, scrollYpx, eff, height,
+                scrollXpx / eff)
+        } else if (bmp != null) {
             canvas.drawBitmap(bmp, 0f, 0f, null)
         }
     }

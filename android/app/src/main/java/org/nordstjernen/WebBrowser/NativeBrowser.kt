@@ -27,6 +27,10 @@ object NativeBrowser {
     val available: Boolean
         get() = libraryLoaded && runCatching { nativeEngineAvailable() }.getOrDefault(false)
 
+    val tilesAvailable: Boolean
+        get() = libraryLoaded &&
+            runCatching { nativeTilesSupported() }.getOrDefault(false)
+
     /** The page favicon as a bitmap, decoded from the {w, h, pixels…} the bridge returns. */
     fun favicon(handle: Long): Bitmap? {
         val data = runCatching { nativeFavicon(handle) }.getOrNull() ?: return null
@@ -60,6 +64,27 @@ object NativeBrowser {
     external fun nativeResolveWebgl(handle: Long, origin: String, allow: Boolean)
     external fun nativeResolveCamera(handle: Long, origin: String, allow: Boolean)
     external fun nativeRender(handle: Long, scrollX: Int, scrollY: Int, scale: Double, bitmap: Bitmap): Int
+    external fun nativeTilesSupported(): Boolean
+    external fun nativeRenderTiles(
+        handle: Long,
+        viewW: Int,
+        viewH: Int,
+        scrollX: Int,
+        scrollY: Int,
+        scale: Double,
+        caretActive: Boolean,
+        tileH: Int,
+        wantY0: Int,
+        wantY1: Int,
+        gen: Int,
+        vpHeld: Int,
+        fill: Boolean,
+        have: String?,
+        hold: String?,
+        vheld: String?,
+    ): Array<Any?>?
+    external fun nativeTileCopy(handle: Long, offset: Long, srcStride: Int, width: Int, height: Int, bitmap: Bitmap): Boolean
+    external fun nativeOpenHtml(handle: Long, url: String, html: String, viewportWidth: Int, viewportHeight: Int, settleMs: Int, history: Boolean): Boolean
     external fun nativeScrollAt(handle: Long, x: Int, y: Int, dx: Int, dy: Int): Boolean
     external fun nativeRenderText(handle: Long): String?
     external fun nativeTitle(handle: Long): String?
@@ -77,4 +102,51 @@ object NativeBrowser {
     external fun nativeClose(handle: Long)
     external fun nativeShutdown()
     external fun nativeFavicon(handle: Long): IntArray?
+
+    /** One tiles reply: layer/tile descriptor plus the frame metadata. */
+    class TileFrame(
+        val flags: Int,
+        val pageWidth: Int,
+        val pageHeight: Int,
+        val scrollX: Int,
+        val scrollY: Int,
+        val wakeMs: Int,
+        val stride: Int,
+        val desc: String?,
+    ) {
+        val ok: Boolean get() = flags and 1 != 0
+        val animating: Boolean get() = flags and 2 != 0
+        val unchanged: Boolean get() = flags and 4 != 0
+    }
+
+    fun renderTiles(
+        handle: Long,
+        viewW: Int,
+        viewH: Int,
+        scrollX: Int,
+        scrollY: Int,
+        scale: Double,
+        caretActive: Boolean,
+        tileH: Int,
+        wantY0: Int,
+        wantY1: Int,
+        gen: Int,
+        vpHeld: Int,
+        fill: Boolean,
+        have: String?,
+        hold: String?,
+        vheld: String?,
+    ): TileFrame? {
+        val raw = runCatching {
+            nativeRenderTiles(handle, viewW, viewH, scrollX, scrollY, scale,
+                caretActive, tileH, wantY0, wantY1, gen, vpHeld, fill,
+                have, hold, vheld)
+        }.getOrNull() ?: return null
+        val meta = raw.getOrNull(1) as? LongArray ?: return null
+        if (meta.size < 7) return null
+        val desc = raw.getOrNull(0) as? String
+        return TileFrame(meta[0].toInt(), meta[1].toInt(), meta[2].toInt(),
+            meta[3].toInt(), meta[4].toInt(), meta[5].toInt(), meta[6].toInt(),
+            desc)
+    }
 }

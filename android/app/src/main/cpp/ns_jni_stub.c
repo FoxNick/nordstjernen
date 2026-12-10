@@ -357,3 +357,69 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeShutdown(JNIEnv *env, jclas
 {
     (void)env; (void)clazz;
 }
+
+JNIEXPORT jboolean JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeTilesSupported(JNIEnv *env,
+                                                                  jclass clazz)
+{
+    (void)env; (void)clazz;
+    return JNI_FALSE;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeRenderTiles(JNIEnv *env,
+                                                               jclass clazz,
+                                                               jlong handle,
+                                                               jint view_w,
+                                                               jint view_h,
+                                                               jint scroll_x,
+                                                               jint scroll_y,
+                                                               jdouble scale,
+                                                               jboolean caret_active,
+                                                               jint tile_h,
+                                                               jint want_y0,
+                                                               jint want_y1,
+                                                               jint gen,
+                                                               jint vp_held,
+                                                               jboolean fill,
+                                                               jstring have,
+                                                               jstring hold,
+                                                               jstring vheld)
+{
+    (void)env; (void)clazz; (void)handle; (void)view_w; (void)view_h;
+    (void)scroll_x; (void)scroll_y; (void)scale; (void)caret_active;
+    (void)tile_h; (void)want_y0; (void)want_y1; (void)gen; (void)vp_held;
+    (void)fill; (void)have; (void)hold; (void)vheld;
+    return NULL;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeTileCopy(JNIEnv *env,
+                                                            jclass clazz,
+                                                            jlong handle,
+                                                            jlong offset,
+                                                            jint src_stride,
+                                                            jint width,
+                                                            jint height,
+                                                            jobject bitmap)
+{
+    (void)env; (void)clazz; (void)handle; (void)offset; (void)src_stride;
+    (void)width; (void)height; (void)bitmap;
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeOpenHtml(JNIEnv *env,
+                                                            jclass clazz,
+                                                            jlong handle,
+                                                            jstring url,
+                                                            jstring html,
+                                                            jint viewport_width,
+                                                            jint viewport_height,
+                                                            jint settle_ms,
+                                                            jboolean history)
+{
+    (void)env; (void)clazz; (void)handle; (void)url; (void)html;
+    (void)viewport_width; (void)viewport_height; (void)settle_ms; (void)history;
+    return JNI_FALSE;
+}

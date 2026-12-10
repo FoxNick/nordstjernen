@@ -136,7 +136,7 @@ ns_security_csprng_fill(void *buf, gsize len)
 #elif defined(__linux__)
     gsize off = 0;
     while (off < len) {
-        ssize_t n = getrandom((char *)buf + off, len - off, 0);
+        ssize_t n = syscall(SYS_getrandom, (char *)buf + off, len - off, 0);
         if (n < 0) {
             if (errno == EINTR) continue;
             break;

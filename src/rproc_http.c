@@ -1076,6 +1076,12 @@ ns_rproc_http_map_size(const ns_rproc_http *r)
     return r && r->shm ? (size_t)r->max_w * (size_t)r->max_h * 4u : 0;
 }
 
+const unsigned char *
+ns_rproc_http_map(const ns_rproc_http *r)
+{
+    return r && r->shm ? r->map : NULL;
+}
+
 static char *
 request(ns_rproc_http *r, const char *path, const char *json_body)
 {
