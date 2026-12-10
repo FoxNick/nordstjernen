@@ -778,6 +778,20 @@ class PageView @JvmOverloads constructor(
 
     fun contentScrollY(): Int = computeVerticalScrollOffset()
 
+    /** Re-evaluate the tile/full-frame choice after [preferTileRendering] changed. */
+    fun applyTilePreference() {
+        val want = preferTileRendering && NativeBrowser.tilesAvailable && handle != 0L
+        if (want == useTiles) return
+        useTiles = want
+        tileRenderer.reset()
+        viewport = null
+        if (!want && width > 0 && height > 0) {
+            viewport = Bitmap.createBitmap(width, height,
+                Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.WHITE) }
+        }
+        scheduleRender()
+    }
+
     private fun finishDragScroll() {
         if (!dragEnded || dragScrollPending != 0) return
         dragEnded = false
@@ -859,7 +873,7 @@ class PageView @JvmOverloads constructor(
                 return@post
             }
             if (outcome == null) {
-                Log.i(TAG, "PageView tile render failed handle=$h; falling back to full frame")
+                RenderLog.i(TAG, "tile render failed handle=$h; falling back to full frame")
                 useTiles = false
                 tileRenderer.reset()
                 if (viewport == null && width > 0 && height > 0) {
@@ -874,7 +888,7 @@ class PageView @JvmOverloads constructor(
                 pageWidthCss = outcome.pageWidth
                 pageHeightCss = outcome.pageHeight
             }
-            Log.i(TAG, "tile frame ok=${outcome.ok} anim=${outcome.animating} " +
+            RenderLog.i(TAG, "tile frame ok=${outcome.ok} anim=${outcome.animating} " +
                 "wake=${outcome.wakeMs} fill=${outcome.needsFill} page=${outcome.pageWidth}x${outcome.pageHeight}")
             val nav = NativeBrowser.nativeTakeNavigation(h)
             if (!nav.isNullOrEmpty()) {
@@ -970,7 +984,7 @@ class PageView @JvmOverloads constructor(
         if (useTiles) {
             val eff = effScale()
             tileRenderer.draw(canvas, scrollXpx, scrollYpx, eff, height,
-                scrollXpx / eff)
+                scrollXpx / eff, scrollYpx / eff)
         } else if (bmp != null) {
             canvas.drawBitmap(bmp, 0f, 0f, null)
         }

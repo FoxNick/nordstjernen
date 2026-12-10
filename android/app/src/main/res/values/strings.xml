@@ -32,6 +32,12 @@
     <string name="engine_init_failed">The Nordstjernen engine failed to initialize.</string>
 
     <string name="find_in_page">Find in page</string>
+    <string name="render_diagnostics">Render diagnostics</string>
+    <string name="render_diag_empty">No render activity yet</string>
+    <string name="render_diag_copy">Copy log</string>
+    <string name="render_diag_copied">Log copied</string>
+    <string name="render_diag_tiles_on">Tile rendering: ON (tap to switch to full-frame)</string>
+    <string name="render_diag_tiles_off">Tile rendering: OFF (tap to switch back on)</string>
     <string name="find_hint">Find in page</string>
     <string name="find_next">Next match</string>
     <string name="find_previous">Previous match</string>

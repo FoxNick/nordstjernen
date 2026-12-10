@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
-import android.util.Log
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -209,7 +208,7 @@ class TileRenderer {
         val bmp = locked { fallback?.takeIf { it.width == fbW && it.height == viewH } }
             ?: Bitmap.createBitmap(fbW, viewH, Bitmap.Config.ARGB_8888)
         if (!NativeBrowser.nativeTileCopy(handle, 0, stride, fbW, viewH, bmp)) return false
-        Log.i(TAG, "linear fallback published ${fbW}x$viewH stride=$stride")
+        RenderLog.i(TAG, "linear fallback published ${fbW}x$viewH stride=$stride")
         locked {
             fallback = bmp
             publishLocked()
@@ -371,7 +370,7 @@ class TileRenderer {
             videos = videos.values.toList(),
             fallback = fallback,
         )
-        Log.i(TAG, "publish gen=$gen fresh-tiles=${tilesSnapshot.size} nVp=$nVp " +
+        RenderLog.i(TAG, "publish gen=$gen fresh-tiles=${tilesSnapshot.size} nVp=$nVp " +
             "vpTex=${vp.count { it.bmp != null }} videos=${videos.size} " +
             "fallback=${fallback != null} bytes=${cacheBytes / 1024}KB")
     }
@@ -385,6 +384,7 @@ class TileRenderer {
         eff: Double,
         viewH: Int,
         scrollXcss: Double,
+        scrollYcss: Double,
     ) {
         val st = snapshot ?: return
         st.fallback?.let {
@@ -399,7 +399,7 @@ class TileRenderer {
         val k1 = floor((oy + viewH - 1) / st.tileH).toLong()
         for (layer in 0..st.nVp) {
             if (layer > 0 && layer <= st.vp.size) {
-                drawViewLayer(canvas, st.vp[layer - 1], st, ox, oy, scrollXcss,
+                drawViewLayer(canvas, st.vp[layer - 1], st, ox, oy, scrollYcss,
                     paint)
             }
             st.videos.forEach { v ->
@@ -540,7 +540,7 @@ class TileRenderer {
                 nVpV in 0..MAX_VP_LAYERS
         }
         if (!valid) return null
-        Log.i(TAG, "desc gen=$genV fresh=$fresh width=$widthV scale=$scaleV " +
+        RenderLog.i(TAG, "desc gen=$genV fresh=$fresh width=$widthV scale=$scaleV " +
             "sx=$sxV nVp=$nVpV lines=${lines.size - 1}")
 
         for (i in 1 until lines.size) {

@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -41,6 +42,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -384,6 +386,7 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh.isRefreshing = false
         if (!ok || size == null) {
             Log.e(TAG, "load failed url=$url fresh=$fresh")
+            RenderLog.i(TAG, "load failed url=$url fresh=$fresh")
             Toast.makeText(this, getString(R.string.load_failed, url), Toast.LENGTH_SHORT).show()
             return
         }
@@ -568,6 +571,7 @@ class MainActivity : AppCompatActivity() {
     private fun showAppMenu() {
         val items = arrayOf(
             getString(R.string.find_in_page),
+            getString(R.string.render_diagnostics),
             getString(R.string.share_page),
             getString(R.string.copy_page_address),
             getString(R.string.print_page),
@@ -585,25 +589,60 @@ class MainActivity : AppCompatActivity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> openFind()
-                    1 -> currentUrl?.let { shareText(it) }
-                    2 -> currentUrl?.let {
+                    1 -> showRenderDiagnostics()
+                    2 -> currentUrl?.let { shareText(it) }
+                    3 -> currentUrl?.let {
                         copyToClipboard(it)
                         Toast.makeText(this, R.string.page_address_copied, Toast.LENGTH_SHORT).show()
                     }
-                    3 -> printPage()
-                    4 -> pinCurrentPage()
-                    5 -> {
+                    4 -> printPage()
+                    5 -> pinCurrentPage()
+                    6 -> {
                         pageForComputer = !pageForComputer
                         currentUrl?.let { load(it, reuseCurrent = true) }
                     }
-                    6 -> navigate("about:history")
-                    7 -> navigate("about:settings")
-                    8 -> navigate("about:nordstjernen")
-                    9 -> navigate("about:license")
-                    10 -> navigate("https://nordstjernen.org")
-                    11 -> navigate("https://nordstjernen.org/privacy")
+                    7 -> navigate("about:history")
+                    8 -> navigate("about:settings")
+                    9 -> navigate("about:nordstjernen")
+                    10 -> navigate("about:license")
+                    11 -> navigate("https://nordstjernen.org")
+                    12 -> navigate("https://nordstjernen.org/privacy")
                 }
             }
+            .show()
+    }
+
+    /**
+     * In-app view of the render-pipeline log plus a tile/full-frame toggle,
+     * for diagnosing rendering on devices where adb is not reachable.
+     */
+    private fun showRenderDiagnostics() {
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val body = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setPadding(pad, pad, pad, pad)
+            text = RenderLog.dump().ifEmpty { getString(R.string.render_diag_empty) }
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.render_diagnostics))
+            .setView(scroll)
+            .setPositiveButton(getString(R.string.render_diag_copy)) { _, _ ->
+                copyToClipboard(body.text.toString())
+                Toast.makeText(this, R.string.render_diag_copied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(getString(
+                if (pageView.preferTileRendering) R.string.render_diag_tiles_on
+                else R.string.render_diag_tiles_off)) { _, _ ->
+                pageView.preferTileRendering = !pageView.preferTileRendering
+                RenderLog.i(TAG, "tile rendering switched ${if (pageView.preferTileRendering) "ON" else "OFF"}")
+                pageView.applyTilePreference()
+                showRenderDiagnostics()
+            }
+            .setNeutralButton(android.R.string.cancel) { _, _ -> }
+            .create()
             .show()
     }
 
