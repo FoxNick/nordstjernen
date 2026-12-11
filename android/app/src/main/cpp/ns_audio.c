@@ -98,7 +98,7 @@ typedef struct ns_player {
     int       incomplete;
     int       ended_reported;
     int       dead;
-    long long last_pos_ms;
+    double    last_pos_wall;
 } ns_player;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -711,10 +711,8 @@ ns_aud_pump(ns_player *p, double now)
         }
     }
     double pos = ns_aud_pos(p);
-    long long pos_ms = (long long)(pos * 1000.0);
-    if (p->playing && pos_ms != p->last_pos_ms &&
-        now - (double)p->last_pos_ms >= (double)NS_AUD_POS_MS) {
-        p->last_pos_ms = pos_ms;
+    if (p->playing && now - p->last_pos_wall >= (double)NS_AUD_POS_MS) {
+        p->last_pos_wall = now;
         ns_aud_feedback(p, "pos %s %.3f %u", p->token, pos, p->seek_serial);
     }
 }
@@ -828,8 +826,7 @@ ns_aud_open(void *page, void *renderer, char *token, char *url)
     p->volume = 1.0f;
     p->incomplete = 1;
     p->next = g_players;
-    g_players = p;
-}
+    g_players = p;}
 
 static void
 ns_aud_exec(void *page, void *renderer, char *line)
