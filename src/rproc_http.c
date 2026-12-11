@@ -147,6 +147,7 @@ struct ns_rproc_http {
     int            sock;
     int            wfd;
     http_conn      conn;
+    GMutex         lock;
     unsigned char *rxbuf;
     size_t         rxcap;
     int            shm;
@@ -298,6 +299,7 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
     r->sock = sv[0];
     r->wfd = sv[0];
     http_conn_init(&r->conn, sv[0]);
+    g_mutex_init(&r->lock);
     r->rxbuf = rxbuf;
     r->rxcap = size;
     r->shm = shm;
@@ -470,6 +472,7 @@ spawn_common(const char *renderer_path, int max_width, int max_height, int shm,
     r->wfd = _open_osfhandle((intptr_t)parent_in, _O_BINARY);
     r->sock = _open_osfhandle((intptr_t)parent_out, _O_BINARY);
     http_conn_init(&r->conn, r->sock);
+    g_mutex_init(&r->lock);
     r->rxbuf = rxbuf;
     r->rxcap = size;
     r->shm = shm;
@@ -575,6 +578,8 @@ spawn_inproc(int max_width, int max_height)
     r->sock = client_r;
     r->wfd = client_w;
     http_conn_init(&r->conn, client_r);
+    http_set_read_timeout(client_r, 30);
+    g_mutex_init(&r->lock);
     r->shm = 1;
     r->map = fb;
     r->map_size = size;
@@ -941,12 +946,15 @@ ns_rproc_http_render_wheel(ns_rproc_http *r, int width, int height,
     int jn = render_request_json(r, json, sizeof json, width, height,
                                  scroll_x, scroll_y, scale, caret_active,
                                  wheel);
-    if (http_write_request(r->wfd, "POST", "/render", "application/json",
-                           json, (size_t)jn) != 0)
-        return -1;
-
+    g_mutex_lock(&r->lock);
+    gboolean failed = http_write_request(r->wfd, "POST", "/render",
+                                         "application/json", json,
+                                         (size_t)jn) != 0;
     http_head head;
-    if (render_read_reply(r, &head) != 0)
+    if (!failed)
+        failed = render_read_reply(r, &head) != 0;
+    g_mutex_unlock(&r->lock);
+    if (failed)
         return -1;
     if (head.x_unchanged > 0) {
         frame_fill_from_head(out, &head);
@@ -1059,16 +1067,22 @@ ns_rproc_http_render_tiles(ns_rproc_http *r, int width, int height,
                                  scroll_x, scroll_y, scale, caret_active,
                                  wheel);
     jn = tiles_request_json(json, sizeof json, jn, tiles);
-    if (jn < 0 ||
+    g_mutex_lock(&r->lock);
+    gboolean failed = jn < 0 ||
         http_write_request(r->wfd, "POST", "/render", "application/json",
-                           json, (size_t)jn) != 0)
-        return -1;
+                           json, (size_t)jn) != 0;
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0)
+    int trc = -1;
+    if (!failed && http_read_head(&r->conn, &head) == 0)
+        trc = head.x_tiles > 0
+            ? tiles_read_body(r, &head, width, height, out)
+            : tiles_read_frame(r, &head, width, height, out);
+    else
+        failed = TRUE;
+    g_mutex_unlock(&r->lock);
+    if (failed || trc != 0)
         return -1;
-    if (head.x_tiles > 0)
-        return tiles_read_body(r, &head, width, height, out);
-    return tiles_read_frame(r, &head, width, height, out);
+    return 0;
 }
 
 size_t
@@ -1084,7 +1098,7 @@ ns_rproc_http_map(const ns_rproc_http *r)
 }
 
 static char *
-request(ns_rproc_http *r, const char *path, const char *json_body)
+request_locked(ns_rproc_http *r, const char *path, const char *json_body)
 {
     if (http_write_request(r->wfd, "POST", path, "application/json",
                            json_body, json_body ? strlen(json_body) : 0) != 0)
@@ -1105,6 +1119,17 @@ request(ns_rproc_http *r, const char *path, const char *json_body)
         return NULL;
     }
     body[head.content_length] = '\0';
+    return body;
+}
+
+static char *
+request(ns_rproc_http *r, const char *path, const char *json_body)
+{
+    if (!r)
+        return NULL;
+    g_mutex_lock(&r->lock);
+    char *body = request_locked(r, path, json_body);
+    g_mutex_unlock(&r->lock);
     return body;
 }
 
@@ -1965,8 +1990,8 @@ ns_rproc_http_cookie_set(ns_rproc_http *r, const char *set_cookie)
 }
 
 static unsigned char *
-binary_request(ns_rproc_http *r, const char *path, const char *json,
-               size_t *out_len, http_head *out_head)
+binary_request_locked(ns_rproc_http *r, const char *path, const char *json,
+                      size_t *out_len, http_head *out_head)
 {
     *out_len = 0;
     if (!r || http_write_request(r->wfd, "POST", path, "application/json",
@@ -1986,6 +2011,19 @@ binary_request(ns_rproc_http *r, const char *path, const char *json,
         return NULL;
     }
     *out_len = (size_t)out_head->content_length;
+    return body;
+}
+
+static unsigned char *
+binary_request(ns_rproc_http *r, const char *path, const char *json,
+               size_t *out_len, http_head *out_head)
+{
+    if (!r)
+        return NULL;
+    g_mutex_lock(&r->lock);
+    unsigned char *body = binary_request_locked(r, path, json, out_len,
+                                                out_head);
+    g_mutex_unlock(&r->lock);
     return body;
 }
 
@@ -2249,21 +2287,26 @@ ns_rproc_http_favicon(ns_rproc_http *r, int *out_w, int *out_h, int *out_stride)
     *out_stride = 0;
     if (!r)
         return NULL;
-    if (http_write_request(r->wfd, "POST", "/favicon", "application/json", "",
-                           0) != 0)
-        return NULL;
+    g_mutex_lock(&r->lock);
+    gboolean failed = http_write_request(r->wfd, "POST", "/favicon",
+                                         "application/json", "", 0) != 0;
     http_head head;
-    if (http_read_head(&r->conn, &head) != 0)
-        return NULL;
-    if (head.content_length <= 0 || head.content_length > NS_HTTP_MAX_REPLY)
-        return NULL;
-    unsigned char *body = malloc((size_t)head.content_length);
-    if (!body)
-        return NULL;
-    if (http_read_body(&r->conn, head.content_length, body) != 0) {
-        free(body);
-        return NULL;
+    unsigned char *body = NULL;
+    if (!failed && http_read_head(&r->conn, &head) == 0 &&
+        head.content_length > 0 &&
+        head.content_length <= NS_HTTP_MAX_REPLY) {
+        body = malloc((size_t)head.content_length);
+        if (body &&
+            http_read_body(&r->conn, head.content_length, body) != 0) {
+            free(body);
+            body = NULL;
+        }
+    } else {
+        failed = TRUE;
     }
+    g_mutex_unlock(&r->lock);
+    if (failed || !body)
+        return NULL;
     if (head.x_w < 1 || head.x_w > 1024 || head.x_h < 1 || head.x_h > 1024 ||
         head.x_stride < head.x_w * 4 || head.x_stride > (long)1024 * 4 ||
         (uint64_t)head.x_stride * (uint64_t)head.x_h >
@@ -2510,7 +2553,9 @@ ns_rproc_http_close(ns_rproc_http *r)
 {
     if (!r)
         return;
+    g_mutex_lock(&r->lock);
     http_write_request(r->wfd, "POST", "/quit", "text/plain", NULL, 0);
+    g_mutex_unlock(&r->lock);
     if (r->inproc) {
 #ifdef _WIN32
         _close(r->wfd);
@@ -2523,6 +2568,7 @@ ns_rproc_http_close(ns_rproc_http *r)
         g_atomic_rc_box_release(r->map);
         free(r->opener_token);
         free(r->opener_origin);
+        g_mutex_clear(&r->lock);
         free(r);
         return;
     }
@@ -2559,5 +2605,6 @@ ns_rproc_http_close(ns_rproc_http *r)
     free(r->rxbuf);
     free(r->opener_token);
     free(r->opener_origin);
+    g_mutex_clear(&r->lock);
     free(r);
 }
