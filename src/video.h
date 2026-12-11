@@ -144,6 +144,7 @@ guint    ns_video_cache_layer_gen(const ns_video_cache *cache);
 gboolean ns_video_cache_layer_frames_pending(ns_video_cache *cache);
 guint    ns_video_layer_frames(const ns_video *v, ns_video_frame_ref *out,
                                guint max);
+void     nx_video_stats(ns_video_cache *cache, char *buf, size_t cap);
 void     ns_video_cache_foreach_layered(ns_video_cache *cache,
                                         void (*fn)(ns_video *v, gpointer data),
                                         gpointer data);

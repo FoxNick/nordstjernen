@@ -6180,6 +6180,12 @@ ns_browser_diag_stats(ns_browser *browser, char *buf, size_t n)
     len += snprintf(buf + len, n - (size_t)len,
                     "wasm_inst=%d;wasm_mod=%d;wasm_mem=%d;wasm_pages=%ld",
                     inst, mods, mems, pages);
+
+    if (browser && browser->videos) {
+        char vb[160];
+        nx_video_stats(browser->videos, vb, sizeof vb);
+        len += snprintf(buf + len, n - (size_t)len, ";%s", vb);
+    }
 }
 
 char *

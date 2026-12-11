@@ -3026,6 +3026,56 @@ ns_video_cache_layer_frames_pending(ns_video_cache *cache)
 }
 
 void
+nx_video_stats(ns_video_cache *cache, char *buf, size_t cap)
+{
+    if (!buf || cap == 0) return;
+    buf[0] = '\0';
+    if (!cache) return;
+    gsize buffered = 0, audio_file = 0;
+    GHashTableIter sit;
+    gpointer sk, sv;
+    g_hash_table_iter_init(&sit, cache->mse_streams);
+    while (g_hash_table_iter_next(&sit, &sk, &sv)) {
+        const ns_mse_stream *s = sv;
+        if (s->video_bytes) buffered += s->video_bytes->len;
+        if (s->audio_bytes) buffered += s->audio_bytes->len;
+        if (s->video_pending) buffered += s->video_pending->len;
+        if (s->audio_pending) buffered += s->audio_pending->len;
+    }
+    int playing = 0, opened = 0;
+    guint ahead_max = 0;
+    double ahead_s = 0, stall = 0;
+    GHashTableIter it;
+    gpointer key, val;
+    g_hash_table_iter_init(&it, cache->by_url);
+    while (g_hash_table_iter_next(&it, &key, &val)) {
+        ns_video *v = val;
+        if (v->playing) playing++;
+        if (v->audio_opened) opened++;
+        audio_file += v->audio_file_len + v->pending_audio_file_len;
+        if (v->player && v->playing) {
+            guint n = 0;
+            double pts;
+            for (; n < NS_VIDEO_LAYER_FRAMES; n++) {
+                ns_texture *tex = NULL;
+                if (!ns_video_player_upcoming(v->player, n, &tex, &pts) ||
+                    !tex)
+                    break;
+            }
+            if (n > ahead_max) ahead_max = n;
+            double end = ns_video_player_buffered_end(v->player);
+            if (end - v->cur_time > ahead_s) ahead_s = end - v->cur_time;
+            if (v->stall_peak_s > stall) stall = v->stall_peak_s;
+        }
+    }
+    snprintf(buf, cap,
+             "vid_buf=%lu;aud_file=%lu;playing=%d;aud_open=%d;"
+             "ahead=%u;ahead_s=%.2f;stall=%.2f",
+             (unsigned long)buffered, (unsigned long)audio_file, playing,
+             opened, ahead_max, ahead_s, stall);
+}
+
+void
 ns_video_cache_foreach_layered(ns_video_cache *cache,
                                void (*fn)(ns_video *v, gpointer data),
                                gpointer data)

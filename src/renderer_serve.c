@@ -30,7 +30,7 @@
 static double diag_frame_ms[64];
 static int diag_frame_n, diag_frame_i;
 static gint64 diag_stats_us;
-static char diag_stats_buf[256];
+static char diag_stats_buf[384];
 
 struct ns_renderer_session {
     int            ctrl_w;
