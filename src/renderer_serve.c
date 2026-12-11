@@ -679,6 +679,13 @@ render_reply(ns_renderer_session *s, int ctrl_w, const render_view *rv,
     hn = serve_append_hdr(hdrs, hn, sizeof hdrs, "X-Plugin", plugin, 500);
     g_free(plugin);
     gint64 now = g_get_monotonic_time();
+    if (s->render_t0 > 0) {
+        double ms = (double)(now - s->render_t0) / 1000.0;
+        diag_frame_ms[diag_frame_i] = ms;
+        diag_frame_i = (diag_frame_i + 1) % 64;
+        if (diag_frame_n < 64) diag_frame_n++;
+        s->render_t0 = 0;
+    }
     if (now - diag_stats_us > 3000000 && s->cur) {
         ns_browser_diag_stats(s->cur, diag_stats_buf, sizeof diag_stats_buf);
         diag_stats_us = now;
@@ -781,11 +788,6 @@ session_render(ns_renderer_session *s, int ctrl_w, const char *body)
         return 0;
     render_frame(s, &rv);
     render_reply(s, ctrl_w, &rv, NULL);
-    gint64 t1 = g_get_monotonic_time();
-    double ms = (double)(t1 - s->render_t0) / 1000.0;
-    diag_frame_ms[diag_frame_i] = ms;
-    diag_frame_i = (diag_frame_i + 1) % 64;
-    if (diag_frame_n < 64) diag_frame_n++;
     return 0;
 }
 
