@@ -91,6 +91,48 @@ ns_texture_download(ns_texture *texture, guchar *dst, gsize dst_stride)
                texture->bgra + (gsize)y * texture->stride, row);
 }
 
+void
+ns_texture_download_scaled(ns_texture *texture, guchar *dst, gsize dst_stride,
+                           int dst_w, int dst_h)
+{
+    if (!texture || !dst || dst_w <= 0 || dst_h <= 0) return;
+    int sw = texture->width, sh = texture->height;
+    if (dst_w == sw && dst_h == sh) {
+        ns_texture_download(texture, dst, dst_stride);
+        return;
+    }
+    for (int y = 0; y < dst_h; y++) {
+        double sy = ((double)y + 0.5) * sh / (double)dst_h - 0.5;
+        if (sy < 0) sy = 0;
+        int y0 = (int)sy;
+        if (y0 > sh - 2) y0 = sh - 2;
+        if (y0 < 0) y0 = 0;
+        double fy = sy - (double)y0;
+        const guchar *r0 = texture->bgra + (size_t)y0 * texture->stride;
+        const guchar *r1 = r0 + texture->stride;
+        guchar *out = dst + (size_t)y * dst_stride;
+        int y1f = (int)(fy * 256.0);
+        for (int x = 0; x < dst_w; x++) {
+            double sx = ((double)x + 0.5) * sw / (double)dst_w - 0.5;
+            if (sx < 0) sx = 0;
+            int x0 = (int)sx;
+            if (x0 > sw - 2) x0 = sw - 2;
+            if (x0 < 0) x0 = 0;
+            int xf = (int)((sx - (double)x0) * 256.0);
+            const guchar *p00 = r0 + (size_t)x0 * 4;
+            const guchar *p01 = p00 + 4;
+            const guchar *p10 = r1 + (size_t)x0 * 4;
+            const guchar *p11 = p10 + 4;
+            guchar *o = out + (size_t)x * 4;
+            for (int c = 0; c < 4; c++) {
+                int top = p00[c] + (((int)p01[c] - (int)p00[c]) * xf >> 8);
+                int bot = p10[c] + (((int)p11[c] - (int)p10[c]) * xf >> 8);
+                o[c] = (guchar)(top + ((bot - top) * y1f >> 8));
+            }
+        }
+    }
+}
+
 void *
 ns_texture_get_user_data(ns_texture *texture)
 {

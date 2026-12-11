@@ -24,15 +24,21 @@ static gboolean ns_video_is_layered(const ns_video_cache *cache,
                                     const ns_video *v);
 
 #define NS_VIDEO_AHEAD_MIN_S      0.12
-#define NS_VIDEO_AHEAD_MAX_S      1.50
 #define NS_VIDEO_STALL_DECAY_S    8.0
 #define NS_VIDEO_AUDIO_DRIFT_S 0.25
 #define NS_VIDEO_AUDIO_RESYNC_GAP_US (2 * G_USEC_PER_SEC)
 #define NS_VIDEO_AUDIO_HOLD_AFTER_US (250 * 1000)
-#define NS_VIDEO_AHEAD_BYTES      (64u * 1024u * 1024u)
 #define NS_VIDEO_PREROLL_MAX_US   G_GINT64_CONSTANT(2000000)
 
-#define NS_VIDEO_MAX_BYTES (256u * 1024u * 1024u)
+#ifdef __ANDROID__
+#define NS_VIDEO_AHEAD_MAX_S      0.45
+#define NS_VIDEO_AHEAD_BYTES      (16u * 1024u * 1024u)
+#define NS_VIDEO_MAX_BYTES        (64u * 1024u * 1024u)
+#else
+#define NS_VIDEO_AHEAD_MAX_S      1.50
+#define NS_VIDEO_AHEAD_BYTES      (64u * 1024u * 1024u)
+#define NS_VIDEO_MAX_BYTES        (256u * 1024u * 1024u)
+#endif
 
 typedef struct ns_vtt_cue {
     double start;
@@ -211,8 +217,13 @@ typedef struct ns_node_media_state {
     double   seek_time;
 } ns_node_media_state;
 
+#ifdef __ANDROID__
+#define NS_MSE_GAP_S 0.5
+#define NS_MSE_WINDOW_TRIM_BYTES (16u * 1024u * 1024u)
+#else
 #define NS_MSE_GAP_S 0.5
 #define NS_MSE_WINDOW_TRIM_BYTES (96u * 1024u * 1024u)
+#endif
 
 typedef struct ns_mse_chunk {
     guint  offset;

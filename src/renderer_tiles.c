@@ -424,6 +424,9 @@ typedef struct tiles_video_out {
     gboolean         fresh;
     const tiles_req *r;
     int              download_budget;
+    double           scale;
+    double           disp_w;
+    double           disp_h;
 } tiles_video_out;
 
 static gboolean
@@ -434,8 +437,17 @@ tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
     int fw = ns_texture_get_width(f->tex);
     int fh = ns_texture_get_height(f->tex);
     if (fw <= 0 || fh <= 0) return FALSE;
-    size_t row = (size_t)fw * 4u;
-    size_t need = row * (size_t)fh;
+    int dw = fw, dh = fh;
+    if (vo->scale > 0 && vo->disp_w > 0 && vo->disp_h > 0) {
+        int tw = (int)ceil(vo->disp_w * vo->scale);
+        int th = (int)ceil(vo->disp_h * vo->scale);
+        if (tw < 8) tw = 8;
+        if (th < 8) th = 8;
+        if (tw < dw) dw = tw;
+        if (th < dh) dh = th;
+    }
+    size_t row = (size_t)dw * 4u;
+    size_t need = row * (size_t)dh;
     long long at = -1;
     gboolean held = tiles_list_has(vo->r->vheld, vo->r->n_vheld,
                                    (long)f->serial);
@@ -444,13 +456,17 @@ tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
             o->off <= o->cap && need <= o->cap - o->off &&
             ns_rproc_shm_commit(o->fb + o->off, need) == 0) {
             vo->download_budget--;
-            ns_texture_download(f->tex, o->fb + o->off, row);
+            if (dw == fw && dh == fh)
+                ns_texture_download(f->tex, o->fb + o->off, row);
+            else
+                ns_texture_download_scaled(f->tex, o->fb + o->off, row,
+                                           dw, dh);
             at = (long long)o->off;
             o->off += need;
         }
     }
     g_string_append_printf(o->desc, "vf %u %lld %d %d %lld\n", f->serial,
-                           (long long)f->deadline_us, fw, fh, at);
+                           (long long)f->deadline_us, dw, dh, at);
     return TRUE;
 }
 
@@ -461,6 +477,8 @@ tiles_write_video(const ns_video_layer *layer, gpointer data)
     g_string_append_printf(vo->o->desc, "video %u %.2f %.2f %.2f %.2f %d\n",
                            layer->id, layer->x, layer->y, layer->w, layer->h,
                            layer->slot);
+    vo->disp_w = layer->w;
+    vo->disp_h = layer->h;
     guint sent = *layer->sent_serial;
     for (guint i = 0; i < layer->n_frames; i++) {
         if (!tiles_write_video_frame(vo, &layer->frames[i], sent)) break;
@@ -471,9 +489,9 @@ tiles_write_video(const ns_video_layer *layer, gpointer data)
 
 static void
 tiles_write_videos(ns_browser *b, const tiles_req *r, gboolean fresh,
-                   tiles_out *o)
+                   tiles_out *o, double scale)
 {
-    tiles_video_out vo = { o, fresh, r, 2 };
+    tiles_video_out vo = { o, fresh, r, 2, scale, 0, 0 };
     g_string_append(o->desc, "videos\n");
     ns_browser_foreach_video_layer(b, tiles_write_video, &vo);
 }
@@ -516,7 +534,7 @@ ns_tiles_render(ns_tiles *t, ns_browser *b, const char *body,
     }
     tiles_write_doc(t, b, view, &r, fresh, &o);
     if (t->state < 0) return -1;
-    tiles_write_videos(b, &r, fresh, &o);
+    tiles_write_videos(b, &r, fresh, &o, view->scale);
     if (g_getenv("NS_PROFILE"))
         g_printerr("[profile] tiles %6.1fms gen=%d fresh=%d bytes=%zu\n",
                    (double)(g_get_monotonic_time() - t0) / 1000.0, t->gen,

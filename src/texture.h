@@ -28,6 +28,8 @@ int  ns_texture_get_width(ns_texture *texture);
 int  ns_texture_get_height(ns_texture *texture);
 
 void ns_texture_download(ns_texture *texture, guchar *dst, gsize dst_stride);
+void ns_texture_download_scaled(ns_texture *texture, guchar *dst,
+                                gsize dst_stride, int dst_w, int dst_h);
 
 void *ns_texture_get_user_data(ns_texture *texture);
 void  ns_texture_set_user_data(ns_texture *texture, void *data,
