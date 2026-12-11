@@ -14,6 +14,7 @@
 
 #include "ipc_http.h"
 #include "libnordstjernen.h"
+#include "ns_audio.h"
 #include "proc_limits.h"
 #include "renderer_serve.h"
 #include "rproc_http.h"
@@ -55,6 +56,12 @@ typedef struct {
 static pthread_mutex_t g_init_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_session_lock = PTHREAD_MUTEX_INITIALIZER;
 static int             g_engine_inited;
+
+static int
+audio_feedback_cb(void *renderer, const char *line)
+{
+    return ns_rproc_http_audio_event((ns_rproc_http *)renderer, line) == 0;
+}
 
 static int
 android_default_settle_ms(void)
@@ -242,6 +249,16 @@ page_store_frame_events(AndroidPage *page, ns_rproc_http_frame *frame)
         free(page->diag);
         page->diag = strdup(frame->diag);
     }
+    if (frame->audio && *frame->audio) {
+        char *line = frame->audio;
+        while (*line) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = '\0';
+            if (*line) ns_audio_command(page, page->renderer, line);
+            if (!nl) break;
+            line = nl + 1;
+        }
+    }
     if (frame->scroll_y >= 0)
         page->scroll_y = frame->scroll_y;
     if (frame->page_w > 0 && frame->page_h > 0) {
@@ -377,6 +394,7 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeInit(JNIEnv *env, jclass cl
     int rc = ns_browser_init();
     if (rc == 0) {
         ns_rproc_http_set_inproc(android_inproc_attach);
+        ns_audio_set_feedback(audio_feedback_cb);
         g_engine_inited = 1;
     }
     pthread_mutex_unlock(&g_init_lock);
@@ -1437,6 +1455,7 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeClose(JNIEnv *env,
     AndroidPage *page = page_from_handle(handle);
     if (!page)
         return;
+    ns_audio_page_closed(page);
     ns_rproc_http_close(page->renderer);
     if (page->painted_bitmap)
         (*env)->DeleteWeakGlobalRef(env, page->painted_bitmap);

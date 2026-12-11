@@ -26,9 +26,10 @@ if(EXISTS "${PREBUILT_ENGINE}")
     add_library(nordstjernen SHARED IMPORTED)
     set_target_properties(nordstjernen PROPERTIES IMPORTED_LOCATION "${PREBUILT_ENGINE}")
 
-    add_library(nordstjernen_jni SHARED ns_jni.c)
+    add_library(nordstjernen_jni SHARED ns_jni.c ns_audio.c)
     target_include_directories(nordstjernen_jni PRIVATE "${ENGINE_HEADER_DIR}")
-    target_link_libraries(nordstjernen_jni nordstjernen jnigraphics android log)
+    target_link_libraries(nordstjernen_jni nordstjernen jnigraphics android
+        log aaudio)
 else()
     message(WARNING "nordstjernen: prebuilt engine not found for ${ANDROID_ABI}; building stub bridge")
     add_library(nordstjernen_jni SHARED ns_jni_stub.c)
