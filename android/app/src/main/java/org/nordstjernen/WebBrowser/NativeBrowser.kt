@@ -9,6 +9,8 @@ object NativeBrowser {
     private const val TAG = "nordstjernen"
     @Volatile private var libraryLoaded = false
 
+    @Volatile var dataDir: String = ""
+
     const val SECURITY_NONE = 0
     const val SECURITY_SECURE = 1
     const val SECURITY_UNTRUSTED = 2

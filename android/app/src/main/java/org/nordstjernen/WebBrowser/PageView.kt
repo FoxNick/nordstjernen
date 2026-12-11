@@ -765,7 +765,7 @@ class PageView @JvmOverloads constructor(
         return true
     }
 
-    private fun setScroll(x: Int, y: Int) {
+    private fun setScroll(x: Int, y: Int, fromEngine: Boolean = false) {
         val cx = x.coerceIn(0, maxScrollX())
         val cy = y.coerceIn(0, maxScrollY())
         if (cx != scrollXpx || cy != scrollYpx) {
@@ -773,7 +773,7 @@ class PageView @JvmOverloads constructor(
             else if (cy < scrollYpx) lastScrollDir = -1
             scrollXpx = cx
             scrollYpx = cy
-            scheduleRender()
+            if (!fromEngine) scheduleRender()
             invalidate()
         }
     }
@@ -915,7 +915,7 @@ class PageView @JvmOverloads constructor(
                     (outcome.wantScrollX * effScale()).roundToInt() else scrollXpx
                 val ny = if (outcome.wantScrollY >= 0)
                     (outcome.wantScrollY * effScale()).roundToInt() else scrollYpx
-                setScroll(nx, ny)
+                setScroll(nx, ny, fromEngine = true)
             }
             if (outcome.needsFill) scheduleRender()
             invalidate()
@@ -964,7 +964,8 @@ class PageView @JvmOverloads constructor(
                 // Anchors, scrollTo() and focus scrolling: the page asked
                 // to be somewhere other than where the view has it.
                 if (wantScrollY >= 0) {
-                    setScroll(scrollXpx, (wantScrollY * effScale()).roundToInt())
+                    setScroll(scrollXpx, (wantScrollY * effScale()).roundToInt(),
+                        fromEngine = true)
                 }
                 invalidate()
             } else {

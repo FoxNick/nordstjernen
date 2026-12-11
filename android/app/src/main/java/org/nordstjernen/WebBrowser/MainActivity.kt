@@ -201,6 +201,7 @@ class MainActivity : AppCompatActivity() {
         ioExecutor.execute {
             val caBundle = extractCaBundle()
             extractBundledDocs()
+            NativeBrowser.dataDir = filesDir.absolutePath
             val rc = NativeBrowser.nativeInit(filesDir.absolutePath, caBundle)
             initialized = rc == 0
             runOnUiThread {

@@ -365,6 +365,9 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeInit(JNIEnv *env, jclass cl
         setenv("XDG_CONFIG_HOME", dir, 1);
         setenv("XDG_CACHE_HOME", dir, 1);
         setenv("XDG_DATA_HOME", dir, 1);
+        char dump[1024];
+        snprintf(dump, sizeof dump, "%s/files/tiledump", dir);
+        setenv("NS_TILE_DUMP", dump, 1);
     }
     if (ca && *ca)
         setenv("CURL_CA_BUNDLE", ca, 1);

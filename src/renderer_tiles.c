@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <cairo.h>
+
 #include "ipc_http.h"
 #include "rproc_http.h"
 #include "layers.h"
@@ -334,6 +336,19 @@ tiles_paint_one(ns_tiles *t, ns_browser *b, const ns_tiles_view *v,
                                         bufs, (int)o->row_bytes, used);
     if (rc == -2) t->state = -1;
     if (rc == 0) {
+        static int dump_rounds = -1;
+        if (dump_rounds < 0) {
+            dump_rounds = g_getenv("NS_TILE_DUMP") ? 0 : -2;
+        }
+        if (dump_rounds >= 0 && dump_rounds < 24) {
+            cairo_surface_t *ds = cairo_image_surface_create_for_data(
+                bufs[0], CAIRO_FORMAT_ARGB32, v->vw, th, (int)o->row_bytes);
+            char path[512];
+            snprintf(path, sizeof path, "%s/s-%d-%ld.png",
+                     g_getenv("NS_TILE_DUMP"), t->gen, k);
+            cairo_surface_write_to_png(ds, path);
+            cairo_surface_destroy(ds);
+        }
         GString *lines = g_string_new(NULL);
         guint64 hash = 0x7e57;
         tiles_rect full = { 0, 0, v->vw, th };
@@ -484,6 +499,11 @@ ns_tiles_render(ns_tiles *t, ns_browser *b, const char *body,
     tiles_prepare(t, b, view, &r, invalid);
     if (t->state < 0) return -1;
     gboolean fresh = r.gen != t->gen;
+    {
+        static int dump_rounds = -1;
+        if (dump_rounds < 0) dump_rounds = g_getenv("NS_TILE_DUMP") ? 0 : -2;
+        if (fresh && dump_rounds >= 0 && dump_rounds < 24) dump_rounds++;
+    }
     tiles_write_header(t, b, view, fresh, desc);
     tiles_out o = { desc, fb, 0, fb_size, (size_t)view->vw * 4u, view->vw };
     if (fresh) {

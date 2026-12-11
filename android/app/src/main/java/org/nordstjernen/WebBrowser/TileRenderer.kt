@@ -276,6 +276,7 @@ class TileRenderer {
             entry.gen = gen
             cacheBytes += added
         }
+        if (dumpEnabled) dumpClientTiles(update, gen)
         adoptVideos(update)
         trimCache()
         publishLocked()
@@ -287,6 +288,25 @@ class TileRenderer {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         if (NativeBrowser.nativeTileCopy(handle, at, w * 4, w, h, bmp)) return bmp
         return null
+    }
+
+    private var dumpRounds = 0
+    private val dumpEnabled: Boolean
+        get() = dumpRounds < 12 && NativeBrowser.dataDir.isNotEmpty()
+
+    private fun dumpClientTiles(update: Update, gen: Int) {
+        if (update.fresh && dumpRounds >= 0) dumpRounds++
+        if (dumpRounds > 12) return
+        val dir = java.io.File("${NativeBrowser.dataDir}/files/tiledump")
+        if (!dir.isDirectory) dir.mkdirs()
+        tiles.forEach { (k, entry) ->
+            val bmp = entry.parts.firstOrNull()?.bmp ?: return@forEach
+            if (entry.gen != gen) return@forEach
+            try {
+                val f = java.io.File(dir, "c-$gen-$k.png")
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, f.outputStream())
+            } catch (_: Exception) { }
+        }
     }
 
     private fun adoptVideos(update: Update) {
