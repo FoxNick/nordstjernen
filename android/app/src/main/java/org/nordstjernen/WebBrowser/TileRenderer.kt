@@ -101,6 +101,7 @@ class TileRenderer {
     private val videos = LinkedHashMap<Long, Video>()
     private var cacheBytes = 0L
     private var fallback: Bitmap? = null
+    private var diagFrames = 0L
 
     @Volatile private var snapshot: Snapshot? = null
     @Volatile private var wantsFill = false
@@ -164,6 +165,11 @@ class TileRenderer {
         val vpHeld = locked { if (active && vp.size == nVp) nVp else -1 }
         val fill = wantsFill
         wantsFill = false
+        if (++diagFrames % 60L == 0L) {
+            NativeBrowser.nativeDiagStats(handle)?.let {
+                RenderLog.i(TAG, "diag $it")
+            }
+        }
 
         val frame = NativeBrowser.renderTiles(
             handle, viewW, viewH, scrollXcss, scrollYcss, eff, caret,

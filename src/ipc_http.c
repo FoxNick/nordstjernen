@@ -326,6 +326,13 @@ http_read_head(http_conn *c, http_head *out)
             out->x_pointer_lock = head_number(val);
         else if (strcasecmp(line, "X-History-Clear") == 0)
             out->x_history_clear = head_number(val);
+        else if (strcasecmp(line, "X-Diag") == 0) {
+            size_t vlen = strlen(val);
+            if (vlen >= sizeof out->x_diag)
+                vlen = sizeof out->x_diag - 1;
+            memcpy(out->x_diag, val, vlen);
+            out->x_diag[vlen] = '\0';
+        }
         else if (strcasecmp(line, "X-Nav") == 0) {
             size_t vlen = strlen(val);
             if (vlen >= sizeof out->x_nav)

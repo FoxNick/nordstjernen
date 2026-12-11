@@ -58,6 +58,7 @@ typedef struct {
     int                  history_clear;
     unsigned long        session_gen;
     char                *tiles;
+    char                *diag;
 } ns_rproc_http_frame;
 
 typedef struct {

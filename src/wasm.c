@@ -188,6 +188,19 @@ static void nx_wasm_create_signature(IM3Function func, char *sig, size_t sig_siz
 
 /* --- 类定义与 ID --- */
 
+static int nx_wasm_stat_modules;
+static int nx_wasm_stat_instances;
+static int nx_wasm_stat_memories;
+static long nx_wasm_stat_pages;
+
+void nx_wasm_stats(int *instances, int *modules, int *memories, long *pages)
+{
+    if (instances) *instances = nx_wasm_stat_instances;
+    if (modules) *modules = nx_wasm_stat_modules;
+    if (memories) *memories = nx_wasm_stat_memories;
+    if (pages) *pages = nx_wasm_stat_pages;
+}
+
 static JSClassID nx_wasm_memory_class_id;
 typedef struct {
     IM3Memory mem;
@@ -212,6 +225,10 @@ static void finalizer_wasm_memory(JSRuntime *rt, JSValue val)
             JS_FreeValueRT(rt, data->cached_buffer);
         }
         if (data->needs_free) {
+            if (data->mem) {
+                nx_wasm_stat_pages -= data->mem->numPages;
+            }
+            nx_wasm_stat_memories--;
             /* 必须先释放 runtime（会释放已加载的模块），
              * 再释放 memory，否则模块释放时会访问已释放的 memory */
             if (data->runtime) {
@@ -360,6 +377,7 @@ static void finalizer_wasm_module(JSRuntime *rt, JSValue val)
         if (!JS_IsUndefined(m->instance)) {
             JS_FreeValueRT(rt, m->instance);
         }
+        nx_wasm_stat_modules--;
         js_free_rt(rt, m);
     }
 }
@@ -503,6 +521,7 @@ static void finalizer_wasm_instance(JSRuntime *rt, JSValue val)
         if (i->owns_runtime && i->runtime) {
             m3_FreeRuntime(i->runtime);
         }
+        nx_wasm_stat_instances--;
         js_free_rt(rt, i);
     }
 }
@@ -533,6 +552,7 @@ static JSValue nx_wasm_new_module(JSContext *ctx, JSValueConst this_val, int arg
     m->js_buffer = JS_UNDEFINED;  /* 初始化 */
     m->instance = JS_UNDEFINED;   /* 初始化 */
     JS_SetOpaque(obj, m);
+    nx_wasm_stat_modules++;
 
     /* 持有对原始 ArrayBuffer 的 JS 引用，防止 GC 回收后 m->data 变成悬垂指针 */
     JSValue ab_holder = JS_UNDEFINED;
@@ -682,6 +702,7 @@ static JSValue nx_wasm_new_instance(JSContext *ctx, JSValueConst this_val, int a
     instance->imported_table = JS_UNDEFINED;
     instance->owns_runtime = false;  /* 默认不拥有，创建时设为 true */
     JS_SetOpaque(opaque, instance);
+    nx_wasm_stat_instances++;
 
     nx_wasm_module_t *m = nx_wasm_module_get(ctx, argv[0]);
     if (!m || !m->module || !m->data) {
@@ -1412,6 +1433,8 @@ static JSValue nx_wasm_memory_new(JSContext *ctx, JSValueConst this_val, int arg
     }
     data->mem = mem;
     data->needs_free = true;
+    nx_wasm_stat_memories++;
+    nx_wasm_stat_pages += mem->numPages;
 
     return obj;
 }

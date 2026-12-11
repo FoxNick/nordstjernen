@@ -43,6 +43,7 @@ typedef struct {
     char  x_audio[16384];
     char  x_window_action[32];
     char  x_plugin[512];
+    char  x_diag[256];
 } http_head;
 
 void http_conn_init(http_conn *c, int fd);

@@ -48,6 +48,7 @@ typedef struct {
     char          *download;
     char          *webgl;
     char          *camera;
+    char          *diag;
     jweak          painted_bitmap;
 } AndroidPage;
 
@@ -197,6 +198,7 @@ page_take_opened(AndroidPage *page, ns_rproc_http_page *opened)
     free(page->download);
     free(page->webgl);
     free(page->camera);
+    free(page->diag);
     page->page_width = opened->page_width;
     page->page_height = opened->page_height;
     page->render_count = 0;
@@ -211,6 +213,7 @@ page_take_opened(AndroidPage *page, ns_rproc_http_page *opened)
     page->download = NULL;
     page->webgl = NULL;
     page->camera = NULL;
+    page->diag = NULL;
     opened->title = NULL;
     opened->url = NULL;
     opened->remote_ip = NULL;
@@ -234,6 +237,10 @@ page_store_frame_events(AndroidPage *page, ns_rproc_http_frame *frame)
     if (frame->camera && *frame->camera) {
         free(page->camera);
         page->camera = strdup(frame->camera);
+    }
+    if (frame->diag && *frame->diag) {
+        free(page->diag);
+        page->diag = strdup(frame->diag);
     }
     if (frame->scroll_y >= 0)
         page->scroll_y = frame->scroll_y;
@@ -1140,6 +1147,18 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeTakeCamera(JNIEnv *env,
     return jstring_take(env, origin);
 }
 
+JNIEXPORT jstring JNICALL
+Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeDiagStats(JNIEnv *env,
+                                                            jclass clazz,
+                                                            jlong handle)
+{
+    (void)clazz;
+    AndroidPage *page = page_from_handle(handle);
+    if (!page || !page->diag)
+        return NULL;
+    return jstring_take(env, strdup(page->diag));
+}
+
 JNIEXPORT void JNICALL
 Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeResolveWebgl(JNIEnv *env,
                                                                  jclass clazz,
@@ -1428,6 +1447,7 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeClose(JNIEnv *env,
     free(page->download);
     free(page->webgl);
     free(page->camera);
+    free(page->diag);
     free(page);
 }
 

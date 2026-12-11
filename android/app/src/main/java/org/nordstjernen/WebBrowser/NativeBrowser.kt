@@ -60,6 +60,7 @@ object NativeBrowser {
     external fun nativeTakeDownload(handle: Long): String?
     external fun nativeTakeWebgl(handle: Long): String?
     external fun nativeTakeCamera(handle: Long): String?
+    external fun nativeDiagStats(handle: Long): String?
     external fun nativeTakeScrollY(handle: Long): Int
     external fun nativeResolveWebgl(handle: Long, origin: String, allow: Boolean)
     external fun nativeResolveCamera(handle: Long, origin: String, allow: Boolean)

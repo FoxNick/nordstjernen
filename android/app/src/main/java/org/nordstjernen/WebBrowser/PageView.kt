@@ -80,6 +80,7 @@ class PageView @JvmOverloads constructor(
     private var dragFlingY = 0
     private var viewport: Bitmap? = null
     @Volatile private var renderPending = false
+    private var diagFrames = 0L
     @Volatile private var renderDirty = false
     @Volatile private var lastRenderStartedAt = 0L
     @Volatile private var pageInputActive = false
@@ -930,6 +931,9 @@ class PageView @JvmOverloads constructor(
     private fun renderFullFrameAsync(h: Long, bmp: Bitmap, sxc: Int, syc: Int,
                                      eff: Double) {
         val renderState = NativeBrowser.nativeRender(h, sxc, syc, eff, bmp)
+        if (++diagFrames % 60L == 0L) {
+            NativeBrowser.nativeDiagStats(h)?.let { RenderLog.i(TAG, "diag $it") }
+        }
         val ok = (renderState and RENDER_OK) != 0
         val animating = (renderState and RENDER_ANIMATING) != 0
         val nav = if (ok) NativeBrowser.nativeTakeNavigation(h) else null

@@ -38,6 +38,8 @@ char *ns_browser_dump_dom(ns_browser *browser);
 char *ns_browser_dump_layout(ns_browser *browser);
 char *ns_browser_dump_performance(ns_browser *browser);
 
+void ns_browser_diag_stats(ns_browser *browser, char *buf, size_t n);
+
 int ns_browser_render_image(ns_browser *browser, const char *path);
 
 unsigned char *ns_browser_render_png(ns_browser *browser, double x, double y,

@@ -828,6 +828,7 @@ frame_fill_from_head(ns_rproc_http_frame *out, const http_head *head)
     out->pointer_lock = head->x_pointer_lock != 0;
     out->session_gen = head->x_session_gen;
     out->clipboard = head->x_clipboard > 0;
+    out->diag = head_field_dup(head->x_diag);
 }
 
 static int
@@ -2027,6 +2028,7 @@ ns_rproc_http_frame_clear(ns_rproc_http_frame *out)
     free(out->window_action);
     free(out->plugin);
     free(out->tiles);
+    free(out->diag);
     memset(out, 0, sizeof *out);
 }
 

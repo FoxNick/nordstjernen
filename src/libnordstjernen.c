@@ -30,6 +30,7 @@
 #include "html.h"
 #include "image.h"
 #include "js.h"
+#include "js_internal.h"
 #include "layout.h"
 #include "mic.h"
 #include "net.h"
@@ -44,6 +45,7 @@
 #include "selection.h"
 #include "svg_external.h"
 #include "video.h"
+#include "wasm.h"
 #include "camera.h"
 #include "capability.h"
 #include "webgl.h"
@@ -6144,6 +6146,40 @@ ns_browser_set_focused_editable_selection(ns_browser *browser, size_t caret,
     browser_relayout(browser);
     browser->dirty = FALSE;
     return 1;
+}
+
+void
+ns_browser_diag_stats(ns_browser *browser, char *buf, size_t n)
+{
+    if (!buf || n == 0) return;
+    buf[0] = '\0';
+    int len = 0;
+
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (f) {
+        long rss_pages = 0, total = 0;
+        if (fscanf(f, "%ld %ld", &total, &rss_pages) == 2) {
+            long rss_kb = rss_pages * (long)(sysconf(_SC_PAGESIZE) / 1024);
+            len = snprintf(buf, n, "rss_kb=%ld;", rss_kb);
+        }
+        fclose(f);
+    }
+
+    if (browser && browser->js && browser->js->rt) {
+        JSMemoryUsage js;
+        JS_ComputeMemoryUsage(browser->js->rt, &js);
+        len += snprintf(buf + len, n - (size_t)len,
+                        "js_heap=%lld;js_obj=%lld;",
+                        (long long)js.malloc_size,
+                        (long long)js.obj_count);
+    }
+
+    int inst = 0, mods = 0, mems = 0;
+    long pages = 0;
+    nx_wasm_stats(&inst, &mods, &mems, &pages);
+    len += snprintf(buf + len, n - (size_t)len,
+                    "wasm_inst=%d;wasm_mod=%d;wasm_mem=%d;wasm_pages=%ld",
+                    inst, mods, mems, pages);
 }
 
 char *

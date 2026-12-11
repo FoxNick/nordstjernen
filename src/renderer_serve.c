@@ -27,6 +27,11 @@
 #define NS_SCROLL_ACTIVE_US   150000
 #define NS_SCROLL_TICK_GAP_US 250000
 
+static double diag_frame_ms[64];
+static int diag_frame_n, diag_frame_i;
+static gint64 diag_stats_us;
+static char diag_stats_buf[256];
+
 struct ns_renderer_session {
     int            ctrl_w;
     unsigned char *fb;
@@ -34,6 +39,7 @@ struct ns_renderer_session {
     int            max_h;
     int            shm_mode;
     ns_browser    *cur;
+    gint64         render_t0;
     ns_session_storage *session_storage;
     ns_browser    *bf[NS_BFCACHE_MAX];
     int            bf_n;
@@ -672,6 +678,21 @@ render_reply(ns_renderer_session *s, int ctrl_w, const render_view *rv,
                           window_action, 31);
     hn = serve_append_hdr(hdrs, hn, sizeof hdrs, "X-Plugin", plugin, 500);
     g_free(plugin);
+    gint64 now = g_get_monotonic_time();
+    if (now - diag_stats_us > 3000000 && s->cur) {
+        ns_browser_diag_stats(s->cur, diag_stats_buf, sizeof diag_stats_buf);
+        diag_stats_us = now;
+    }
+    double fsum = 0, fmax = 0;
+    for (int i = 0; i < diag_frame_n; i++) {
+        fsum += diag_frame_ms[i];
+        if (diag_frame_ms[i] > fmax) fmax = diag_frame_ms[i];
+    }
+    if (diag_frame_n > 0 && hn > 0 && (size_t)hn < sizeof hdrs)
+        hn += snprintf(hdrs + hn, sizeof hdrs - (size_t)hn,
+                       "X-Diag: %sframe_n=%d;frame_avg=%.1f;frame_max=%.1f\r\n",
+                       diag_stats_buf, diag_frame_n, fsum / diag_frame_n,
+                       fmax);
     free(nav);
     free(webgl);
     free(camera);
@@ -740,6 +761,7 @@ session_render(ns_renderer_session *s, int ctrl_w, const char *body)
                             "X-Anim: 0\r\n", NULL, 0);
         return 0;
     }
+    s->render_t0 = g_get_monotonic_time();
     long wheel_dx = 0, wheel_dy = 0;
     json_get_long(body, "wheel_dx", &wheel_dx);
     json_get_long(body, "wheel_dy", &wheel_dy);
@@ -759,6 +781,11 @@ session_render(ns_renderer_session *s, int ctrl_w, const char *body)
         return 0;
     render_frame(s, &rv);
     render_reply(s, ctrl_w, &rv, NULL);
+    gint64 t1 = g_get_monotonic_time();
+    double ms = (double)(t1 - s->render_t0) / 1000.0;
+    diag_frame_ms[diag_frame_i] = ms;
+    diag_frame_i = (diag_frame_i + 1) % 64;
+    if (diag_frame_n < 64) diag_frame_n++;
     return 0;
 }
 
