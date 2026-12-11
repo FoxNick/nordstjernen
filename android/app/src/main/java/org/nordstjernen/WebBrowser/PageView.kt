@@ -931,7 +931,7 @@ class PageView @JvmOverloads constructor(
     private fun renderFullFrameAsync(h: Long, bmp: Bitmap, sxc: Int, syc: Int,
                                      eff: Double) {
         val renderState = NativeBrowser.nativeRender(h, sxc, syc, eff, bmp)
-        if (++diagFrames % 60L == 0L) {
+        if (++diagFrames % 10L == 0L) {
             NativeBrowser.nativeDiagStats(h)?.let { RenderLog.i(TAG, "diag $it") }
         }
         val ok = (renderState and RENDER_OK) != 0

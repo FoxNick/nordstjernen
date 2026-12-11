@@ -165,7 +165,7 @@ class TileRenderer {
         val vpHeld = locked { if (active && vp.size == nVp) nVp else -1 }
         val fill = wantsFill
         wantsFill = false
-        if (++diagFrames % 60L == 0L) {
+        if (++diagFrames % 10L == 0L) {
             NativeBrowser.nativeDiagStats(handle)?.let {
                 RenderLog.i(TAG, "diag $it")
             }
@@ -238,6 +238,16 @@ class TileRenderer {
                 } else {
                     if (sameGeometry && update.vpHeldSent == update.nVp)
                         vp.getOrNull(j)?.bmp else null
+                }
+                if (dumpEnabled && bmp != null && dumpRounds < 12) {
+                    try {
+                        val dir = java.io.File(
+                            "${NativeBrowser.dataDir}/files/tiledump")
+                        if (!dir.isDirectory) dir.mkdirs()
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100,
+                            java.io.File(dir, "vp-${update.gen}-$j.png")
+                                .outputStream())
+                    } catch (_: Exception) { }
                 }
                 newVp.add(ViewLayer(l.kind, l.origin, l.x, l.y, l.xOffset,
                     l.hasTop, l.topStart, l.topCap, l.hasBottom, l.bottomStart,
