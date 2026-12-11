@@ -3,10 +3,14 @@
 #include <jni.h>
 #include <android/bitmap.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ucontext.h>
 #include <unistd.h>
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -25,6 +29,65 @@
 #define NS_ANDROID_MAX_W 2560
 #define NS_ANDROID_MAX_H 4096
 #define NS_ANDROID_MAX_REDIRECTS 8
+
+static char g_crash_log_path[512];
+
+static void
+crash_log_write(int fd, const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        write(fd, buf, (size_t)(n > (int)sizeof buf ? (int)sizeof buf : n));
+}
+
+static void
+crash_handler(int sig, siginfo_t *si, void *uc)
+{
+    int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_APPEND | O_SYNC,
+                  0600);
+    if (fd >= 0) {
+        ucontext_t *u = uc;
+        uint64_t pc = 0, lr = 0;
+#if defined(__aarch64__)
+        if (u) {
+            pc = u->uc_mcontext.pc;
+            lr = u->uc_mcontext.regs[30];
+        }
+#endif
+        Dl_info di;
+        memset(&di, 0, sizeof di);
+        void *pcv = (void *)pc;
+        int have_lib = pcv && dladdr(pcv, &di) && di.dli_fname;
+        crash_log_write(fd, "signal=%d addr=%p pc=0x%llx lr=0x%llx\n",
+                        sig, si ? si->si_addr : NULL,
+                        (unsigned long long)pc, (unsigned long long)lr);
+        if (have_lib)
+            crash_log_write(fd, "lib=%s base=%p\n", di.dli_fname, di.dli_fbase);
+        close(fd);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void
+crash_handler_install(const char *data_dir)
+{
+    snprintf(g_crash_log_path, sizeof g_crash_log_path, "%s/crash-native.log",
+             data_dir);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+}
 
 typedef struct {
     int                  ctrl_r;
@@ -358,6 +421,7 @@ Java_org_nordstjernen_WebBrowser_NativeBrowser_nativeInit(JNIEnv *env, jclass cl
         setenv("XDG_CONFIG_HOME", dir, 1);
         setenv("XDG_CACHE_HOME", dir, 1);
         setenv("XDG_DATA_HOME", dir, 1);
+        crash_handler_install(dir);
     }
     if (ca && *ca)
         setenv("CURL_CA_BUNDLE", ca, 1);

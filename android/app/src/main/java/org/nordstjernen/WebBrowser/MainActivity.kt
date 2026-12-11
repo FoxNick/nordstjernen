@@ -102,6 +102,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
+        installCrashCapture()
+        exportCrashLogs()
 
         // targetSdk 36 enforces edge-to-edge with no opt-out on Android 16+;
         // pad the root view by the system bar / cutout / IME insets so the
@@ -215,6 +217,32 @@ class MainActivity : AppCompatActivity() {
                     banner.visibility = View.VISIBLE
                     banner.text = getString(R.string.engine_init_failed)
                 }
+            }
+        }
+    }
+
+    private fun installCrashCapture() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching {
+                File(filesDir, "crash-java.log")
+                    .appendText("thread=${t.name}\n" +
+                        android.util.Log.getStackTraceString(e) + "\n")
+            }
+            previous?.uncaughtException(t, e)
+        }
+    }
+
+    private fun exportCrashLogs() {
+        runCatching {
+            val ext = getExternalFilesDir(null) ?: return
+            for (name in arrayOf("crash-native.log", "crash-java.log")) {
+                val src = File(filesDir, name)
+                if (!src.isFile) continue
+                File(ext, name).outputStream().use { out ->
+                    FileInputStream(src).use { it.copyTo(out) }
+                }
+                src.delete()
             }
         }
     }
