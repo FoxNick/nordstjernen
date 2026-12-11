@@ -307,6 +307,17 @@ class TileRenderer {
                 bmp.compress(Bitmap.CompressFormat.PNG, 100, f.outputStream())
             } catch (_: Exception) { }
         }
+        val export = NativeBrowser.exportDir
+        if (export.isNotEmpty()) {
+            try {
+                val out = java.io.File("$export/tiledump")
+                if (!out.isDirectory) out.mkdirs()
+                dir.listFiles()?.forEach { f ->
+                    val dst = java.io.File(out, f.name)
+                    if (!dst.exists()) f.copyTo(dst, overwrite = false)
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     private fun adoptVideos(update: Update) {

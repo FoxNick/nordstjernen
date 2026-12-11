@@ -10,6 +10,7 @@ object NativeBrowser {
     @Volatile private var libraryLoaded = false
 
     @Volatile var dataDir: String = ""
+    @Volatile var exportDir: String = ""
 
     const val SECURITY_NONE = 0
     const val SECURITY_SECURE = 1
