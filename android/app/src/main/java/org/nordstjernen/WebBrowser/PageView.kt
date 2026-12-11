@@ -922,7 +922,7 @@ class PageView @JvmOverloads constructor(
             if (renderDirty) scheduleRender()
             else if (outcome.animating) {
                 val delay = (if (outcome.wakeMs > 0) outcome.wakeMs.toLong()
-                    else 32L).coerceAtLeast(16L)
+                    else 50L).coerceAtLeast(30L)
                 postDelayed({ if (handle == h) scheduleRender() }, delay)
             }
         }
@@ -972,7 +972,7 @@ class PageView @JvmOverloads constructor(
                 Log.e(TAG, "PageView render failed handle=$h view=${bmp.width}x${bmp.height} scroll=${sxc},${syc} scale=$eff")
             }
             if (renderDirty) scheduleRender()
-            else if (animating) postDelayed({ if (handle == h) scheduleRender() }, 32L)
+            else if (animating) postDelayed({ if (handle == h) scheduleRender() }, 50L)
         }
     }
 

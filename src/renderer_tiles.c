@@ -423,6 +423,7 @@ typedef struct tiles_video_out {
     tiles_out       *o;
     gboolean         fresh;
     const tiles_req *r;
+    int              download_budget;
 } tiles_video_out;
 
 static gboolean
@@ -439,12 +440,14 @@ tiles_write_video_frame(tiles_video_out *vo, const ns_video_frame_ref *f,
     gboolean held = tiles_list_has(vo->r->vheld, vo->r->n_vheld,
                                    (long)f->serial);
     if (!held && (vo->fresh || f->serial > sent)) {
-        if (o->off > o->cap || need > o->cap - o->off ||
-            ns_rproc_shm_commit(o->fb + o->off, need) != 0)
-            return FALSE;
-        ns_texture_download(f->tex, o->fb + o->off, row);
-        at = (long long)o->off;
-        o->off += need;
+        if (vo->download_budget > 0 &&
+            o->off <= o->cap && need <= o->cap - o->off &&
+            ns_rproc_shm_commit(o->fb + o->off, need) == 0) {
+            vo->download_budget--;
+            ns_texture_download(f->tex, o->fb + o->off, row);
+            at = (long long)o->off;
+            o->off += need;
+        }
     }
     g_string_append_printf(o->desc, "vf %u %lld %d %d %lld\n", f->serial,
                            (long long)f->deadline_us, fw, fh, at);
@@ -470,7 +473,7 @@ static void
 tiles_write_videos(ns_browser *b, const tiles_req *r, gboolean fresh,
                    tiles_out *o)
 {
-    tiles_video_out vo = { o, fresh, r };
+    tiles_video_out vo = { o, fresh, r, 2 };
     g_string_append(o->desc, "videos\n");
     ns_browser_foreach_video_layer(b, tiles_write_video, &vo);
 }
