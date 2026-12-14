@@ -5,6 +5,7 @@
 #include "ns_audio.h"
 
 #include <aaudio/AAudio.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -53,6 +54,7 @@ typedef struct ns_player {
     off_t     parse_pos;
     off_t     post_moov_pos;
     int       moov_done;
+    int       moov_failed;
     uint32_t  timescale;
     uint8_t   asc[64];
     int       asc_len;
@@ -68,10 +70,11 @@ typedef struct ns_player {
     int32_t        frag_data_off;
     uint32_t       tfhd_flags;
     off_t          tfhd_base;
+    off_t          prev_frag_end;
+    int            have_base_time;
     int            frag_n;
     ns_frag_sample *trun;
     int            trun_cap;
-
     ns_sample *queue;
     int        q_head;
     int        q_len;
@@ -301,6 +304,7 @@ ns_aud_drop(ns_player *p)
     ns_player **it = &g_players;
     while (*it && *it != p) it = &(*it)->next;
     if (*it) *it = p->next;
+    fprintf(stderr, "DBG drop %s\n", p->token);
     ns_aud_free(p);
 }
 
@@ -313,28 +317,42 @@ ns_aud_reuse(ns_player *p, int fd, const char *path)
     p->parse_pos = 0;
     p->post_moov_pos = 0;
     p->moov_done = 0;
+    p->moov_failed = 0;
     p->asc_len = 0;
     p->timescale = 0;
+    p->prev_frag_end = 0;
     ns_aud_stream_reset(p);
     p->seek_pending = 0;
     p->ended_reported = 0;
     p->dead = 0;
+    fprintf(stderr, "DBG reuse fd=%d path=%s\n", fd, path);
 }
 
-static int
-ns_aud_parse_moov(ns_player *p, const unsigned char *b, size_t n)
+static void
+ns_aud_moov_walk(ns_player *p, const unsigned char *b, size_t n, size_t skip);
+
+static void
+ns_aud_moov_walk(ns_player *p, const unsigned char *b, size_t n, size_t skip)
 {
-    uint32_t ts = 0;
-    size_t i = 8;
+    uint32_t ts;
+    size_t i = skip;
     while (i + 8 <= n) {
         uint32_t size;
         if (!ns_aud_be32(b, n, i, &size) || size < 8 || i + size > n) break;
         const unsigned char *body = b + i + 8;
         size_t blen = size - 8;
-        if (!memcmp(b + i + 4, "mdhd", 4) && blen >= 28) {
+        const unsigned char *t = b + i + 4;
+        if (!memcmp(t, "trak", 4) || !memcmp(t, "mdia", 4) ||
+            !memcmp(t, "minf", 4) || !memcmp(t, "stbl", 4))
+            ns_aud_moov_walk(p, body, blen, 0);
+        else if (!memcmp(t, "stsd", 4))
+            ns_aud_moov_walk(p, body, blen, 8);
+        else if (!memcmp(t, "mp4a", 4) || !memcmp(t, "enca", 4))
+            ns_aud_moov_walk(p, body, blen, 28);
+        else if (!memcmp(t, "mdhd", 4) && blen >= (size_t)(body[0] == 1 ? 24 : 16)) {
             size_t ts_off = body[0] == 1 ? 20 : 12;
-            ns_aud_be32(body, blen, ts_off, &ts);
-        } else if (!memcmp(b + i + 4, "esds", 4) && blen > 4) {
+            if (ns_aud_be32(body, blen, ts_off, &ts)) p->timescale = ts;
+        } else if (!memcmp(t, "esds", 4) && blen > 4) {
             size_t d = 4;
             while (d + 2 <= blen && d < 256) {
                 int tag = body[d++];
@@ -359,8 +377,22 @@ ns_aud_parse_moov(ns_player *p, const unsigned char *b, size_t n)
         }
         i += size;
     }
-    if (!ts || !p->asc_len) return 0;
-    p->timescale = ts;
+}
+
+static int
+ns_aud_parse_moov(ns_player *p, const unsigned char *b, size_t n)
+{
+    p->timescale = 0;
+    p->asc_len = 0;
+    ns_aud_moov_walk(p, b, n, 8);
+    if (!p->timescale || !p->asc_len) {
+        if (!p->moov_failed) {
+            p->moov_failed = 1;
+            LOGW("moov incomplete %s ts=%u asc=%d", p->token, p->timescale,
+                 p->asc_len);
+        }
+        return 0;
+    }
     int cfg_rate = 0, cfg_ch = 0;
     if (ns_os_aac_config(p->asc, (size_t)p->asc_len, &cfg_rate, &cfg_ch,
                          NULL) != 1 || cfg_rate <= 0 || cfg_ch <= 0) {
@@ -370,10 +402,12 @@ ns_aud_parse_moov(ns_player *p, const unsigned char *b, size_t n)
     p->rate = cfg_rate;
     p->channels = cfg_ch;
     p->moov_done = 1;
+    ns_aud_ring_alloc(p);
+    LOGW("audio stream ready %s rate=%d ch=%d", p->token, cfg_rate, cfg_ch);
     return 1;
 }
 
-static void
+void
 ns_aud_queue(ns_player *p, off_t off, int size, double pts)
 {
     if (p->q_len == p->q_cap) {
@@ -395,18 +429,10 @@ ns_aud_queue(ns_player *p, off_t off, int size, double pts)
     p->q_len++;
 }
 
-static int
-ns_aud_parse_moof(ns_player *p, const unsigned char *b, size_t n,
-                  off_t moof_start)
+static void
+ns_aud_traf_walk(ns_player *p, const unsigned char *b, size_t n)
 {
-    uint32_t tfhd_flags = 0;
-    int32_t data_off = -1;
-    off_t base = moof_start;
-    int base_present = 0;
-    long long base_units = -1;
-    ns_frag_sample *fs = NULL;
-    int fs_n = 0, fs_cap = 0;
-    size_t i = 8;
+    size_t i = 0;
     while (i + 8 <= n) {
         uint32_t size;
         if (!ns_aud_be32(b, n, i, &size) || size < 8 || i + size > n) break;
@@ -414,20 +440,12 @@ ns_aud_parse_moof(ns_player *p, const unsigned char *b, size_t n,
         size_t blen = size - 8;
         const unsigned char *t = b + i + 4;
         if (!memcmp(t, "tfhd", 4) && blen >= 8) {
-            ns_aud_be32(body, blen, 0, &tfhd_flags);
-            size_t d = 8;
-            if (tfhd_flags & 0x000001) {
+            ns_aud_be32(body, blen, 0, &p->tfhd_flags);
+            if (p->tfhd_flags & 0x000001) {
                 uint32_t hi, lo;
-                if (ns_aud_be32(body, blen, d, &hi) &&
-                    ns_aud_be32(body, blen, d + 4, &lo)) {
-                    base = (off_t)(((uint64_t)hi << 32) | lo);
-                    base_present = 1;
-                }
-                d += 8;
-            }
-            if (tfhd_flags & 0x020000) {
-                base = moof_start;
-                base_present = 1;
+                if (ns_aud_be32(body, blen, 8, &hi) &&
+                    ns_aud_be32(body, blen, 12, &lo))
+                    p->tfhd_base = (off_t)(((uint64_t)hi << 32) | lo);
             }
         } else if (!memcmp(t, "tfdt", 4) && blen >= 8) {
             uint32_t lo;
@@ -435,66 +453,97 @@ ns_aud_parse_moof(ns_player *p, const unsigned char *b, size_t n,
                 uint32_t hi;
                 ns_aud_be32(body, blen, 4, &hi);
                 ns_aud_be32(body, blen, 8, &lo);
-                base_units = (long long)(((uint64_t)hi << 32) | lo);
+                p->frag_base_units = (long long)(((uint64_t)hi << 32) | lo);
             } else {
                 ns_aud_be32(body, blen, 4, &lo);
-                base_units = (long long)lo;
+                p->frag_base_units = (long long)lo;
             }
+            p->have_base_time = 1;
         } else if (!memcmp(t, "trun", 4) && blen >= 8) {
             uint32_t rflags;
             ns_aud_be32(body, blen, 0, &rflags);
             uint32_t count;
             ns_aud_be32(body, blen, 4, &count);
             size_t d = 8;
+            int32_t off = -1;
             if (rflags & 0x000001) {
                 uint32_t v;
-                if (!ns_aud_be32(body, blen, d, &v)) goto fail;
-                data_off = (int32_t)v;
+                if (!ns_aud_be32(body, blen, d, &v)) return;
+                off = (int32_t)v;
                 d += 4;
             }
             if (rflags & 0x000004) d += 4;
-            if (count > 100000) goto fail;
-            if (fs_cap < (int)count) {
-                ns_frag_sample *g = realloc(fs, (size_t)count * sizeof *g);
-                if (!g) goto fail;
-                fs = g;
-                fs_cap = (int)count;
-            }
+            if (count > 100000) return;
+            ns_frag_sample *fs = malloc((size_t)count * sizeof *fs);
+            if (!fs) return;
             for (uint32_t s = 0; s < count; s++) {
-                fs[s].dur = (tfhd_flags & 0x000010) ? 1024 : 0;
-                fs[s].size = (tfhd_flags & 0x000008) ? 0 : 0;
+                fs[s].dur = 1024;
+                fs[s].size = 0;
                 if (rflags & 0x000100) {
-                    if (!ns_aud_be32(body, blen, d, &fs[s].dur)) goto fail;
+                    if (!ns_aud_be32(body, blen, d, &fs[s].dur)) {
+                        free(fs);
+                        return;
+                    }
                     d += 4;
                 }
                 if (rflags & 0x000200) {
-                    if (!ns_aud_be32(body, blen, d, &fs[s].size)) goto fail;
+                    if (!ns_aud_be32(body, blen, d, &fs[s].size)) {
+                        free(fs);
+                        return;
+                    }
                     d += 4;
                 }
                 if (rflags & 0x000400) d += 4;
                 if (rflags & 0x000800) d += 4;
             }
-            fs_n = (int)count;
+            free(p->trun);
+            p->trun = fs;
+            p->frag_n = (int)count;
+            if (off >= 0) p->frag_data_off = off;
         }
         i += size;
     }
-    if (!fs_n || base_units < 0 || data_off < 0 || !base_present) goto fail;
-    free(p->trun);
-    p->trun = fs;
-    p->trun_cap = fs_cap;
-    p->frag_n = fs_n;
-    p->frag_base_units = base_units;
+}
+
+static int
+ns_aud_parse_moof(ns_player *p, const unsigned char *b, size_t n,
+                  off_t moof_start)
+{
+    p->tfhd_flags = 0;
+    p->tfhd_base = 0;
+    p->frag_base_units = 0;
+    p->have_base_time = 0;
+    p->frag_data_off = -1;
+    p->frag_n = 0;
+    size_t i = 8;
+    while (i + 8 <= n) {
+        uint32_t size;
+        if (!ns_aud_be32(b, n, i, &size) || size < 8 || i + size > n) break;
+        const unsigned char *body = b + i + 8;
+        size_t blen = size - 8;
+        const unsigned char *t = b + i + 4;
+        if (!memcmp(t, "traf", 4))
+            ns_aud_traf_walk(p, body, blen);
+        i += size;
+    }
+    fprintf(stderr, "DBG moof done n=%d base=%d off=%d flags=%x\n",
+            p->frag_n, p->have_base_time, p->frag_data_off, p->tfhd_flags);
+    if (!p->frag_n || !p->have_base_time || p->frag_data_off < 0) return 0;
+    if (p->tfhd_flags & 0x020000)
+        p->tfhd_base = moof_start;
+    else if (!(p->tfhd_flags & 0x000001)) {
+        if (p->prev_frag_end <= 0) return 0;
+        p->tfhd_base = p->prev_frag_end;
+    }
     p->frag_total_dur = 0;
     p->frag_total_size = 0;
-    p->frag_data_off = data_off;
-    p->tfhd_flags = tfhd_flags;
-    p->tfhd_base = base;
+    for (int s = 0; s < p->frag_n; s++) {
+        p->frag_total_dur += p->trun[s].dur;
+        p->frag_total_size += p->trun[s].size;
+    }
     p->frag_moof_start = moof_start;
     p->frag_pending = 1;
     return 1;
-fail:
-    free(fs);
-    return 0;
 }
 
 static void
@@ -510,6 +559,11 @@ ns_aud_parse_boxes(ns_player *p)
             double frag_end = (double)(p->frag_base_units +
                                        (long long)p->frag_total_dur) /
                               (double)p->timescale;
+            p->prev_frag_end = p->frag_moof_start + (off_t)p->frag_data_off +
+                               (off_t)p->frag_total_size;
+            fprintf(stderr, "FRAG base=%lld end=%.3f seek=%d target=%.3f n=%d\n",
+                    p->frag_base_units, frag_end, p->seek_pending,
+                    p->seek_target, p->frag_n);
             if (p->seek_pending && frag_end <= p->seek_target) {
                 ns_aud_frag_reset(p);
                 continue;
@@ -521,6 +575,8 @@ ns_aud_parse_boxes(ns_player *p)
                 double pts = (double)(p->frag_base_units +
                                       (long long)(cum * (double)p->timescale)) /
                              (double)p->timescale;
+                fprintf(stderr, "SMP s=%d pts=%.4f q=%d\n", s, pts,
+                        !p->seek_pending || pts >= p->seek_target - 0.02);
                 if (!p->seek_pending || pts >= p->seek_target - 0.02) {
                     ns_aud_queue(p, off, (int)p->trun[s].size, pts);
                     queued = 1;
@@ -585,6 +641,7 @@ ns_aud_parse_boxes(ns_player *p)
 static int
 ns_aud_decode_next(ns_player *p)
 {
+    fprintf(stderr, "DBG decode q=%d cap=%zu\n", p->q_len, p->ring_cap);
     if (!p->dec) {
         p->dec = ns_os_adec_new_aac(p->asc, (size_t)p->asc_len, p->rate,
                                     p->channels);
@@ -632,17 +689,18 @@ ns_aud_pos(ns_player *p)
     if (!p->ao || !p->clock_set) return p->timeline_offset;
     int64_t frames = 0;
     int64_t nanos = 0;
-    double dev;
+    double dev_frames;
     if (AAudioStream_getTimestamp(p->ao, CLOCK_MONOTONIC, &frames,
                                   &nanos) == AAUDIO_OK && frames >= 0) {
         double now = ns_aud_now_ms();
         double then = (double)nanos / 1e6;
-        dev = (double)frames / (double)p->rate +
-              (now > then ? (now - then) / 1000.0 : 0.0);
+        dev_frames = (double)frames +
+                     (now > then ? (now - then) * (double)p->rate / 1000.0
+                                 : 0.0);
     } else {
-        dev = (double)AAudioStream_getFramesWritten(p->ao) / (double)p->rate;
+        dev_frames = (double)AAudioStream_getFramesWritten(p->ao);
     }
-    double pos = p->clock_media + (dev - (double)p->clock_frame) /
+    double pos = p->clock_media + (dev_frames - (double)p->clock_frame) /
                  (double)p->rate;
     return pos < p->timeline_offset ? p->timeline_offset : pos;
 }
@@ -672,8 +730,14 @@ ns_aud_write_ring(ns_player *p)
 static void
 ns_aud_pump(ns_player *p, double now)
 {
-    if (p->fd < 0 || !p->moov_done) return;
+    fprintf(stderr, "PUMP fd=%d moov=%d dead=%d q=%d seek=%d\n", p->fd,
+            p->moov_done, p->dead, p->q_len, p->seek_pending);
+    if (p->fd < 0) return;
     ns_aud_parse_boxes(p);
+    fprintf(stderr, "DBG pump moov=%d fragpend=%d q=%d ring=%zu cap=%zu pos=%ld\n",
+            p->moov_done, p->frag_pending, p->q_len, p->ring_fill, p->ring_cap,
+            (long)p->parse_pos);
+    if (!p->moov_done) return;
     while (p->ring_cap && p->ring_fill < ns_aud_ring_high(p) &&
            ns_aud_decode_next(p) > 0) {
     }
@@ -710,9 +774,19 @@ ns_aud_pump(ns_player *p, double now)
             ns_aud_feedback(p, "ended %s", p->token);
         }
     }
+    fprintf(stderr, "PUMP2 ring=%zu q=%d ao=%d clock=%d started=%d\n",
+            p->ring_fill, p->q_len, !!p->ao, p->clock_set, p->started);
     double pos = ns_aud_pos(p);
+    fprintf(stderr, "DBG pos clock=%d media=%.3f frame=%lld dev=%lld ao=%d play=%d eof=%d\n",
+            p->clock_set, p->clock_media, p->clock_frame,
+            p->ao ? AAudioStream_getFramesWritten(p->ao) : -1LL, !!p->ao,
+            p->playing, 0);
+    fprintf(stderr, "DBG gate play=%d gap=%.0f now=%.0f last=%.0f\n",
+            p->playing, now - p->last_pos_wall, now, p->last_pos_wall);
     if (p->playing && now - p->last_pos_wall >= (double)NS_AUD_POS_MS) {
         p->last_pos_wall = now;
+        fprintf(stderr, "DBG fire pos=%.3f serial=%u wall=%.0f\n", pos,
+                p->seek_serial, now);
         ns_aud_feedback(p, "pos %s %.3f %u", p->token, pos, p->seek_serial);
     }
 }
@@ -730,6 +804,7 @@ ns_aud_apply(ns_player *p, char *op, char *rest)
         return;
     }
     if (!strcmp(op, "stop")) {
+        fprintf(stderr, "DBG stop cmd for %s\n", p->token);
         p->dead = 1;
         return;
     }
@@ -777,8 +852,12 @@ ns_aud_apply(ns_player *p, char *op, char *rest)
         snprintf(path, sizeof path, "%s", url);
         if (!strncmp(path, "file://", 7))
             memmove(path, path + 7, strlen(path + 7) + 1);
+        fprintf(stderr, "DBG apply reload path=%s\n", path);
         int fd = open(path, O_RDONLY);
-        if (fd < 0) return;
+        if (fd < 0) {
+            LOGW("reload open %s failed: %s", path, strerror(errno));
+            return;
+        }
         ns_aud_reuse(p, fd, path);
         return;
     }
@@ -801,7 +880,10 @@ ns_aud_open(void *page, void *renderer, char *token, char *url)
     if (!strncmp(path, "file://", 7))
         memmove(path, path + 7, strlen(path + 7) + 1);
     int fd = open(path, O_RDONLY);
-    if (fd < 0) return;
+    if (fd < 0) {
+        LOGW("audio open %s failed: %s", path, strerror(errno));
+        return;
+    }
     ns_player *p = ns_aud_find(token);
     if (p) {
         ns_aud_reuse(p, fd, path);
@@ -831,6 +913,7 @@ ns_aud_open(void *page, void *renderer, char *token, char *url)
 static void
 ns_aud_exec(void *page, void *renderer, char *line)
 {
+    fprintf(stderr, "DBG exec: %s\n", line);
     char *sp = strchr(line, ' ');
     if (!sp) return;
     *sp++ = '\0';
@@ -861,7 +944,7 @@ ns_aud_worker(void *unused)
 {
     (void)unused;
     for (;;) {
-        double now = ns_aud_now_ms();
+        double t0 = ns_aud_now_ms();
         pthread_mutex_lock(&g_lock);
         while (g_cmd_head) {
             struct ns_cmd *c = g_cmd_head;
@@ -873,12 +956,18 @@ ns_aud_worker(void *unused)
         for (ns_player *p = g_players; p;) {
             ns_player *next = p->next;
             if (p->dead) ns_aud_drop(p);
-            else ns_aud_pump(p, now);
+            else ns_aud_pump(p, t0);
             p = next;
         }
         struct ns_out *out = g_out_head;
         g_out_head = g_out_tail = NULL;
         pthread_mutex_unlock(&g_lock);
+        fprintf(stderr, "DBG tick held=%.1fms players=%s\n", ns_aud_now_ms() - t0,
+                g_players ? "yes" : "NONE");
+        for (ns_player *q = g_players; q; q = q->next)
+            fprintf(stderr, "DBG player %s fd=%d moov=%d fail=%d dead=%d playing=%d\n",
+                    q->token, q->fd, q->moov_done, q->moov_failed, q->dead,
+                    q->playing);
         while (out) {
             struct ns_out *o = out;
             out = o->next;

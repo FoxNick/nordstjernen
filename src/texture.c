@@ -105,29 +105,34 @@ ns_texture_download_scaled(ns_texture *texture, guchar *dst, gsize dst_stride,
         double sy = ((double)y + 0.5) * sh / (double)dst_h - 0.5;
         if (sy < 0) sy = 0;
         int y0 = (int)sy;
-        if (y0 > sh - 2) y0 = sh - 2;
+        if (y0 > sh - 1) y0 = sh - 1;
         if (y0 < 0) y0 = 0;
-        double fy = sy - (double)y0;
+        int y1 = y0 + 1 < sh ? y0 + 1 : y0;
+        double fy = y1 == y0 ? 0.0 : sy - (double)y0;
         const guchar *r0 = texture->bgra + (size_t)y0 * texture->stride;
-        const guchar *r1 = r0 + texture->stride;
+        const guchar *r1 = texture->bgra + (size_t)y1 * texture->stride;
         guchar *out = dst + (size_t)y * dst_stride;
         int y1f = (int)(fy * 256.0);
         for (int x = 0; x < dst_w; x++) {
             double sx = ((double)x + 0.5) * sw / (double)dst_w - 0.5;
             if (sx < 0) sx = 0;
             int x0 = (int)sx;
-            if (x0 > sw - 2) x0 = sw - 2;
+            if (x0 > sw - 1) x0 = sw - 1;
             if (x0 < 0) x0 = 0;
-            int xf = (int)((sx - (double)x0) * 256.0);
+            int x1 = x0 + 1 < sw ? x0 + 1 : x0;
+            double fx = x1 == x0 ? 0.0 : sx - (double)x0;
+            int xf = (int)(fx * 256.0);
             const guchar *p00 = r0 + (size_t)x0 * 4;
-            const guchar *p01 = p00 + 4;
+            const guchar *p01 = r0 + (size_t)x1 * 4;
             const guchar *p10 = r1 + (size_t)x0 * 4;
-            const guchar *p11 = p10 + 4;
+            const guchar *p11 = r1 + (size_t)x1 * 4;
             guchar *o = out + (size_t)x * 4;
             for (int c = 0; c < 4; c++) {
-                int top = p00[c] + (((int)p01[c] - (int)p00[c]) * xf >> 8);
-                int bot = p10[c] + (((int)p11[c] - (int)p10[c]) * xf >> 8);
-                o[c] = (guchar)(top + ((bot - top) * y1f >> 8));
+                int top = p00[c] + ((((int)p01[c] - (int)p00[c]) * xf + 128)
+                                    >> 8);
+                int bot = p10[c] + ((((int)p11[c] - (int)p10[c]) * xf + 128)
+                                    >> 8);
+                o[c] = (guchar)(top + (((bot - top) * y1f + 128) >> 8));
             }
         }
     }
